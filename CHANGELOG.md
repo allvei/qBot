@@ -1,3 +1,13 @@
+# v0.17.1
+
+__03.11.26__
+
+## Admins
+
+__Fixed__
+
+- __High CPU usage__ - The bot no longer keeps a processor core busy while it waits for commands and dashboard updates.
+
 # v0.17.0
 
 __03.11.26__

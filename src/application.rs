@@ -302,10 +302,11 @@ impl Application {
       let shared_state_cmd = self.shared_state.clone();
 
       tokio::spawn(async move {
+        let mut shutdown_check = tokio::time::interval(std::time::Duration::from_millis(500));
         loop {
           tokio::select! {
             biased;
-            _ = tokio::task::yield_now() => {
+            _ = shutdown_check.tick() => {
               if shutdown_flag_cmd.load(std::sync::atomic::Ordering::Relaxed) {
                 break;
               }
@@ -393,13 +394,10 @@ impl Application {
 
         loop {
           tokio::select! {
-            biased;
-            _ = tokio::task::yield_now() => {
+            _ = snapshot_interval.tick() => {
               if shutdown_flag_snap.load(std::sync::atomic::Ordering::Relaxed) {
                 break;
               }
-            }
-            _ = snapshot_interval.tick() => {
               // Clone manager state under lock (brief lock)
               let manager_clone = if let Ok(manager_lock) = manager.try_lock() {
                 manager_lock.clone()
