@@ -1806,6 +1806,7 @@ impl Handler {
     let fmt_nm = category.get_user_fmt_name(user_id);
     let quota = category.quota() as usize;
     let player = category.get_player(user_id).ok();
+    let fmt_id = category.get_user_fmt_id(user_id);
 
     let category_id = category.id; // Capture category_id before mutable borrow
 
@@ -1934,8 +1935,8 @@ impl Handler {
     } else if let Some(expiration) = should_schedule_queue_expiration {
       // Player left VC but is still in queue - reschedule using session-specific expiration
       // (respects any override the player set via "Edit timeout")
-      if let Some(player) = player {
-        category.set_player_rejoin_expiration(ctx, guild_id, player, expiration).await;
+      if let (Some(player), Some(fmt_id)) = (player, fmt_id) {
+        category.set_player_rejoin_expiration(ctx, guild_id, fmt_id, player, expiration).await;
       }
     }
 

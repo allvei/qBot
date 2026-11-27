@@ -62,69 +62,26 @@ impl QueueExpirationScheduler {
     let player_tag = player.tag.clone();
 
     let handle = tokio::spawn(async move {
-      // Wait for the exact timeout duration
       tokio::time::sleep(duration).await;
 
-      // Remove the player from the queue
+      // Player may already be gone (left queue, game started) if the task was not cancelled in time
       let mut mgr = manager.lock().await;
+      let Ok(server) = mgr.get_qguild(guild_id) else { return };
+      let Some(category) = server.categories.iter_mut().find(|c| c.id == category_id) else { return };
+      let category_name = category.name();
+      let Some(format) = category.format_mut(format_id) else { return };
+      let format_name = format.name().to_string();
+      let Some(session) = format.sessions.iter_mut().find(|s| s.is_idle() && s.pool.iter().any(|p| p.player.user_id == player_user_id)) else { return };
+      session.remove_player(player_user_id);
 
-      if let Ok(server) = mgr.get_qguild(guild_id) {
-        let mut removed = false;
-        let mut should_update_dashboard = false;
+      let guild_name = crate::models::constants::guild_name(&ctx, &db, guild_id).await;
+      info!("{} Timeout {} after {}m", crate::log::log_prefix_format(&guild_name, &category_name, &format_name), player_tag, queue_expiration_minutes);
 
-        for category in &mut server.categories {
-          let category_clone = category.clone();
-          let mut touched_fmts: Vec<u8> = Vec::new();
-          for format in &mut category.formats {
-            let format_clone = format.clone();
-            for session in &mut format.sessions {
-              if session.is_hot() || session.is_active() {
-                continue;
-              }
-              if let Some(pos) = session.pool.iter().position(|p| p.player.user_id == player_user_id) {
-                session.pool.remove(pos);
-                removed = true;
-                should_update_dashboard = true;
-                touched_fmts.push(format.id);
-
-                let guild_name = crate::models::constants::guild_name(&ctx, &db, guild_id).await;
-                info!(
-                  "{} Timeout {} after {}m",
-                  crate::log::log_prefix_format(&guild_name, category_clone.name().as_str(), format_clone.name()),
-                  player_tag,
-                  queue_expiration_minutes
-                );
-
-                // Check if hot session dropped below quota
-                if session.is_hot() && session.pool.len() < format.quota as usize {
-                  session.idle();
-                  info!(
-                    "{} Hot session dropped below quota after timeout, transitioning back to Idle",
-                    crate::log::log_prefix_format(&guild_name, &category_clone.name(), format.name())
-                  );
-                }
-                break;
-              }
-            }
-          }
-
-          // Pull players waiting for the next game forward into the queue we just shrank
-          for fmt_id in touched_fmts {
-            if let Err(e) = category.rebalance_fmt(fmt_id, &ctx, Some(guild_id), Some(&db), Some(rebalance_manager.clone()), false).await {
-              tracing::warn!("Failed to rebalance queues after timeout: {e}");
-            }
-          }
-
-          if should_update_dashboard {
-            category.queue_dash_update(&ctx, guild_id).await;
-          }
-        }
-
-        if !removed {
-          // Player was already removed (left queue, game started, etc.)
-          // This is normal - the task just didn't get cancelled in time
-        }
+      // Pull players waiting for the next game forward into the queue we just shrank
+      if let Err(e) = category.rebalance_fmt(format_id, &ctx, Some(guild_id), Some(&db), Some(rebalance_manager), false).await {
+        tracing::warn!("Failed to rebalance queues after timeout: {e}");
       }
+      category.queue_dash_update(&ctx, guild_id).await;
     });
 
     self.tasks.insert(key, handle);

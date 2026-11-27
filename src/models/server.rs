@@ -784,6 +784,11 @@ impl Category {
     }
   }
 
+  /// Id of the first format containing this user
+  pub fn get_user_fmt_id(&self, user_id: UI) -> Option<u8> {
+    self.formats.iter().find(|f| f.contains_user(user_id)).map(|f| f.id)
+  }
+
   /// Check if user is in any session across all formats
   pub fn is_user_in_session(&self, user_id: UI) -> bool {
     self.formats.iter().any(|sg| sg.sessions.iter().any(|s| s.pool.iter().any(|p| p.player.user_id == user_id)))
@@ -2129,7 +2134,7 @@ impl Category {
 
     // Schedule timeout for this player
     if let Some(guild_id) = queue_ctx.guild_id {
-      self.set_player_rejoin_expiration(queue_ctx.ctx, guild_id, player, player_queue_expiration).await;
+      self.set_player_rejoin_expiration(queue_ctx.ctx, guild_id, 0, player, player_queue_expiration).await;
     }
 
     // Create team VCs on first join if policy requires it
@@ -2211,7 +2216,7 @@ impl Category {
 
     // Schedule timeout for this player
     if let Some(guild_id) = queue_ctx.guild_id {
-      self.set_player_rejoin_expiration(queue_ctx.ctx, guild_id, player, player_queue_expiration).await;
+      self.set_player_rejoin_expiration(queue_ctx.ctx, guild_id, fmt_id, player, player_queue_expiration).await;
     }
 
     // Create team VCs on first join if policy requires it
@@ -2308,20 +2313,31 @@ impl Category {
     let _user_prefs = db.players.get_prefs(user_id).await?;
 
     // Schedule timeout for this player
-    self.set_player_rejoin_expiration(queue_ctx.ctx, guild_id, player, player_queue_expiration).await;
+    self.set_player_rejoin_expiration(queue_ctx.ctx, guild_id, self.formats[0].id, player, player_queue_expiration).await;
 
     self.queue_dash_update(queue_ctx.ctx, guild_id).await;
     Ok(())
   }
 
-  /// Schedule a timeout task for a player
-  pub async fn set_player_rejoin_expiration(&self, ctx: &Context, guild_id: GI, player: Player, rejoin_expiration_minutes: u8) {
+  /// Schedule a timeout task for a player in one format (replaces any existing one)
+  pub async fn set_player_rejoin_expiration(&self, ctx: &Context, guild_id: GI, fmt_id: u8, player: Player, rejoin_expiration_minutes: u8) {
     use crate::models::QueueExpirationSchedulerKey;
 
     if let Some(scheduler) = ctx.data.read().await.get::<QueueExpirationSchedulerKey>() {
       let mut sched = scheduler.lock().await;
-      sched.schedule_queue_expiration(guild_id, self.id, self.formats[0].id, player, rejoin_expiration_minutes);
+      sched.schedule_queue_expiration(guild_id, self.id, fmt_id, player, rejoin_expiration_minutes);
     }
+  }
+
+  /// Restart a queued player's timeout in one format (e.g. pressing Join again). Returns false when not queued there.
+  pub async fn refresh_player_expiration(&mut self, ctx: &Context, guild_id: GI, fmt_id: u8, user_id: UI) -> bool {
+    let Some(sp) = self.format_mut(fmt_id).and_then(|f| f.sessions.iter_mut().flat_map(|s| s.pool.iter_mut()).find(|p| p.player.user_id == user_id)) else {
+      return false;
+    };
+    sp.joined_at = std::time::SystemTime::now();
+    let (player, minutes) = (sp.player.clone(), sp.queue_expiration);
+    self.set_player_rejoin_expiration(ctx, guild_id, fmt_id, player, minutes).await;
+    true
   }
 
   /// Cancel a player's timeout task

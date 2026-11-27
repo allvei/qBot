@@ -794,16 +794,8 @@ impl Category {
     let _dashboard_channel = self.channels.dashboard;
 
     // If player is already in this format, refresh their timeout and return
-    if self.is_user_in_fmt(fmt_id, user_id) {
-      debug!("{} already in format {}, refreshing timeout", user_tag, fmt_id);
-      if let Some(sg) = self.format_mut(fmt_id) {
-        for session in &mut sg.sessions {
-          if let Some(sp) = session.pool.iter_mut().find(|p| p.player.user_id == user_id) {
-            sp.joined_at = std::time::SystemTime::now();
-            break;
-          }
-        }
-      }
+    if self.refresh_player_expiration(cc.ctx, cc.component.guild_id.unwrap(), fmt_id, user_id).await {
+      debug!("{} already in format {}, refreshed timeout", user_tag, fmt_id);
       self.queue_dash_update(cc.ctx, cc.component.guild_id.unwrap()).await;
       return Ok(());
     }
@@ -1990,8 +1982,7 @@ impl Category {
     // Cancel old timeout and schedule new one with updated duration
     if let Some(guild_id) = cc.component.guild_id {
       if let (Some(fmt_id), Some(player)) = (found_format_id, found_player) {
-        self.cancel_player_rejoin_expiration(cc.ctx, guild_id, fmt_id, user_id).await;
-        self.set_player_rejoin_expiration(cc.ctx, guild_id, player, duration).await;
+        self.set_player_rejoin_expiration(cc.ctx, guild_id, fmt_id, player, duration).await;
       }
     }
 
