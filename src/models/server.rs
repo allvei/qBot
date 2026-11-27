@@ -2428,16 +2428,7 @@ impl Category {
       std::collections::HashSet::new()
     };
 
-    let mut missing: Vec<UI> = Vec::new();
-    for f in &self.formats {
-      let quota = f.quota as usize;
-      for player in f.sessions.iter().filter(|s| s.status == SessionStatus::Hot).flat_map(|s| s.pool.iter().take(quota)) {
-        let user_id = player.player.user_id;
-        if !missing.contains(&user_id) && !self.is_in_queue_vc(ctx, guild_id, user_id) {
-          missing.push(user_id);
-        }
-      }
-    }
+    let missing = missing_from_hot(&self.formats, |u| self.is_in_queue_vc(ctx, guild_id, u));
     let newcomers: Vec<UI> = missing.iter().copied().filter(|u| !already_pinged.contains(u)).collect();
 
     self.clear_ready_notif(ctx, db).await;
@@ -2455,10 +2446,7 @@ impl Category {
     info!("{} Quota met - notifying all {} players in match ({} newly pinged)", full_prefix, missing.len(), newcomers.len());
 
     // Use embed for header and raw pings in message content to properly ping users
-    let embed = CreateEmbed::new().title("PUG starting").description("Please join the queue channel!");
-
-    let content = missing.iter().map(|u| format!("<@{}>", u)).collect::<Vec<_>>().join(" ");
-    let msg = CM::new().embed(embed).content(content).allowed_mentions(CreateAllowedMentions::new().users(newcomers.clone()));
+    let msg = CM::new().embed(ready_ping_embed()).content(ready_ping_content(&missing)).allowed_mentions(CreateAllowedMentions::new().users(newcomers.clone()));
     let dashboard = self.channels.dashboard;
     match tokio::time::timeout(tokio::time::Duration::from_secs(10), dashboard.send_message(&ctx.http, msg)).await {
       Ok(Ok(sent)) => {
@@ -2548,50 +2536,34 @@ impl Category {
     Ok(())
   }
 
-  /// Called when a player joins the queue VC. Updates/deletes the pending notification if applicable.
-  pub async fn on_player_joined_vc(&mut self, ctx: &Context, user_id: UI, db: Option<&DB>) {
-    if let Some(msg_id) = self.pending_vc_notification {
-      // Check if notification exists in database before proceeding
-      if let Some(db) = db {
-        if !db.game_ready_notifs.notification_exists(self.channels.dashboard.get(), msg_id.get()).await.unwrap_or(false) {
-          // Notification doesn't exist in database, clear in-memory state
-          self.pending_vc_notification = None;
-          self.pending_users.clear();
-          return;
-        }
-      }
-      
-      // Check if this user was in the pending list
-      if let Some(pos) = self.pending_users.iter().position(|&u| u == user_id) {
-        self.pending_users.remove(pos);
-        
-        let user_tag = crate::log::cached_user_tag(&ctx.cache, user_id);
-
-        let dashboard = self.channels.dashboard;
-
-        if self.pending_users.is_empty() {
-          self.clear_ready_notif(ctx, db).await;
-        } else {
-          // Edit the message to show remaining players
-          let remaining_mentions: Vec<String> = self.pending_users.iter().map(|u| format!("<@{}>", u)).collect();
-          let embed = CreateEmbed::new().title("PUG starting").description("Please join the queue channel!");
-          let content = remaining_mentions.join(" ");
-
-          let edit = serenity::all::EditMessage::new().embed(embed).content(content);
-          match tokio::time::timeout(tokio::time::Duration::from_secs(10), dashboard.edit_message(&ctx.http, msg_id, edit)).await {
-            Ok(Ok(_)) => {
-              debug!("Match ready notification updated - {} joined, {} remaining (msg_id: {})", user_tag, self.pending_users.len(), msg_id);
-            }
-            Ok(Err(e)) => {
-              warn!("Failed to edit match ready notification (msg_id: {}): {}", msg_id, e);
-            }
-            Err(_) => {
-              warn!("Timed out editing match ready notification (msg_id: {})", msg_id);
-            }
-          }
-        }
+  /// Called when a player joins the queue VC while a ready ping is up. Recomputes the players still missing
+  /// from the queue VC: the ping is deleted once none are left, otherwise it is edited to list them.
+  pub async fn on_player_joined_vc(&mut self, ctx: &Context, guild_id: GI, user_id: UI, db: Option<&DB>) {
+    let Some(msg_id) = self.pending_vc_notification else {
+      return;
+    };
+    if let Some(db) = db {
+      if !db.game_ready_notifs.notification_exists(self.channels.dashboard.get(), msg_id.get()).await.unwrap_or(false) {
+        self.pending_vc_notification = None;
+        self.pending_users.clear();
+        return;
       }
     }
+
+    let missing = missing_from_hot(&self.formats, |u| u == user_id || self.is_in_queue_vc(ctx, guild_id, u));
+    if missing.is_empty() {
+      self.clear_ready_notif(ctx, db).await;
+      return;
+    }
+
+    let dashboard = self.channels.dashboard;
+    let edit = serenity::all::EditMessage::new().embed(ready_ping_embed()).content(ready_ping_content(&missing));
+    match tokio::time::timeout(tokio::time::Duration::from_secs(10), dashboard.edit_message(&ctx.http, msg_id, edit)).await {
+      Ok(Ok(_)) => debug!("Match ready notification updated - {} joined, {} remaining (msg_id: {})", crate::log::cached_user_tag(&ctx.cache, user_id), missing.len(), msg_id),
+      Ok(Err(e)) => warn!("Failed to edit match ready notification (msg_id: {}): {}", msg_id, e),
+      Err(_) => warn!("Timed out editing match ready notification (msg_id: {})", msg_id),
+    }
+    self.pending_users = missing;
   }
 
   /// Clear the pending VC notification (e.g., when game starts or ends)
@@ -2616,6 +2588,30 @@ impl Category {
       self.pending_users.clear();
     }
   }
+}
+
+/// Players of every Hot session (up to its format's quota) who are not yet in the queue VC, deduplicated.
+pub fn missing_from_hot(formats: &[Format], in_vc: impl Fn(UI) -> bool) -> Vec<UI> {
+  let mut missing: Vec<UI> = Vec::new();
+  for f in formats {
+    let quota = f.quota as usize;
+    for player in f.sessions.iter().filter(|s| s.status == SessionStatus::Hot).flat_map(|s| s.pool.iter().take(quota)) {
+      let user_id = player.player.user_id;
+      if !missing.contains(&user_id) && !in_vc(user_id) {
+        missing.push(user_id);
+      }
+    }
+  }
+  missing
+}
+
+/// Ready ping body: a mention for every player still missing from the queue VC.
+pub fn ready_ping_content(missing: &[UI]) -> String {
+  missing.iter().map(|u| format!("<@{}>", u)).collect::<Vec<_>>().join(" ")
+}
+
+pub fn ready_ping_embed() -> CreateEmbed {
+  CreateEmbed::new().title("PUG starting").description("Please join the queue channel!")
 }
 
 // Roles

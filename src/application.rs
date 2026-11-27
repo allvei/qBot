@@ -1692,7 +1692,7 @@ impl EventHandler for Handler {
 
                 // Always check if this player was in the pending VC notification list
                 // This ensures the "PUG starting" alert is deleted/updated when players join VC
-                category.on_player_joined_vc(&ctx, user_id, Some(&self.db)).await;
+                category.on_player_joined_vc(&ctx, guild_id, user_id, Some(&self.db)).await;
 
                 // Always update dashboard when player joins VC to show "In VC" status
                 // This applies to all session types, not just hot sessions
