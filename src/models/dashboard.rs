@@ -6,6 +6,8 @@ use serenity::all::{
 };
 use std::{
   collections::{HashMap, HashSet},
+  future::Future,
+  hash::Hash,
   sync::Arc,
   time::{Duration, SystemTime},
 };
@@ -2282,6 +2284,50 @@ impl Category {
 // Dashboard update queue
 //
 
+/// Dashboards are edited at most once per interval; requests within it are collapsed into one edit.
+const DASHBOARD_FLUSH_INTERVAL: Duration = Duration::from_secs(5);
+
+/// Collects requests for `interval` and hands each deduplicated batch to `flush`.
+///
+/// Flushes run on a fixed cadence measured from the start of the previous flush, so a steady stream gets one
+/// flush per interval instead of waiting for the stream to stop. An idle queue flushes as soon as a request
+/// arrives. `flush` is awaited before the next window starts, so requests arriving meanwhile join the next batch.
+pub async fn coalesce_batches<T, F, Fut>(mut receiver: mpsc::UnboundedReceiver<T>, interval: Duration, mut flush: F)
+where
+  T: Hash + Eq,
+  F: FnMut(HashSet<T>) -> Fut,
+  Fut: Future<Output = ()>,
+{
+  let mut next_flush = tokio::time::Instant::now();
+  while let Some(request) = receiver.recv().await {
+    let mut pending = HashSet::from([request]);
+    let mut closed = false;
+    loop {
+      match tokio::time::timeout_at(next_flush, receiver.recv()).await {
+        Ok(Some(request)) => {
+          pending.insert(request);
+        }
+        Ok(None) => {
+          closed = true;
+          break;
+        }
+        Err(_) => break,
+      }
+    }
+    let started = tokio::time::Instant::now();
+    flush(pending).await;
+    next_flush = started + interval;
+    if closed {
+      return;
+    }
+  }
+}
+
+/// Sentinel request that the flush expands into a refresh of every category
+fn update_all_sentinel() -> DashboardUpdateRequest {
+  DashboardUpdateRequest { guild_id: GI::new(1), category_id: u8::MAX }
+}
+
 /// Request to update a specific category's dashboard
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
 pub struct DashboardUpdateRequest {
@@ -2340,84 +2386,33 @@ impl DashboardUpdateQueue {
   /// Request dashboard updates for all categories without needing the manager lock.
   /// Sends a sentinel that the batch processor expands once it acquires the lock.
   pub fn request_update_all_deferred(&self) {
-    let request = DashboardUpdateRequest {
-      guild_id: GI::new(1),
-      category_id: u8::MAX, // sentinel
-    };
-    if let Err(e) = self.sender.send(request) {
+    if let Err(e) = self.sender.send(update_all_sentinel()) {
       warn!("Failed to queue dashboard update-all: {e}");
     }
   }
 
-  /// Background task that batches and processes dashboard updates
+  /// Background task that batches and processes dashboard updates.
   ///
-  /// This uses a HashSet to automatically deduplicate update requests for the same category.
-  /// Since dashboards show current state, only the latest update matters - all previous
-  /// requests for the same category are redundant and automatically discarded.
+  /// Requests are collected per `DASHBOARD_FLUSH_INTERVAL` and deduplicated by category, since dashboards show
+  /// current state and only the latest update matters.
   async fn batch_processor(
-    mut receiver: mpsc::UnboundedReceiver<DashboardUpdateRequest>,
+    receiver: mpsc::UnboundedReceiver<DashboardUpdateRequest>,
     ctx: Context,
     manager: Arc<tokio::sync::Mutex<crate::models::Manager>>,
     database: Arc<crate::Database>,
   ) {
-    let batch_window = Duration::from_millis(200); // Wait 200ms to batch updates
-                                                   // HashSet automatically deduplicates - if 10 updates come in for the same category,
-                                                   // we only keep one entry and process it once with the current state
-    let mut pending_updates: HashSet<DashboardUpdateRequest> = HashSet::new();
-
-    loop {
-      // Wait for the first update request
-      match receiver.recv().await {
-        Some(request) => {
-          let mut update_all = request.category_id == u8::MAX;
-          if !update_all {
-            pending_updates.insert(request);
-          }
-
-          // Now wait for the batch window, collecting more updates
-          let deadline = tokio::time::Instant::now() + batch_window;
-
-          loop {
-            match tokio::time::timeout_at(deadline, receiver.recv()).await {
-              Ok(Some(request)) => {
-                if request.category_id == u8::MAX {
-                  update_all = true;
-                } else {
-                  pending_updates.insert(request);
-                }
-              }
-              Ok(None) => {
-                // Channel closed, process remaining and exit
-                if update_all {
-                  Self::expand_update_all(&mut pending_updates, &manager).await;
-                }
-                Self::process_batch(&pending_updates, &ctx, manager.clone(), database.clone()).await;
-                return;
-              }
-              Err(_) => {
-                // Timeout - batch window expired, process the batch
-                break;
-              }
-            }
-          }
-
-          // Expand update-all sentinel into concrete category requests
-          if update_all {
-            Self::expand_update_all(&mut pending_updates, &manager).await;
-          }
-
-          // Process the batched updates
-          if !pending_updates.is_empty() {
-            Self::process_batch(&pending_updates, &ctx, manager.clone(), database.clone()).await;
-            pending_updates.clear();
-          }
+    coalesce_batches(receiver, DASHBOARD_FLUSH_INTERVAL, |mut pending| {
+      let (ctx, manager, database) = (ctx.clone(), manager.clone(), database.clone());
+      async move {
+        if pending.remove(&update_all_sentinel()) {
+          Self::expand_update_all(&mut pending, &manager).await;
         }
-        None => {
-          // Channel closed, exit
-          return;
+        if !pending.is_empty() {
+          Self::process_batch(&pending, &ctx, manager, database).await;
         }
       }
-    }
+    })
+    .await;
   }
 
   /// Expand an "update all" sentinel into concrete requests for every category.
@@ -2525,12 +2520,12 @@ impl DashboardUpdateQueue {
 
         // Update the dashboard message WITHOUT holding any locks
         use serenity::all::EditMessage;
-        let channel_name = channel_id.name(&ctx.http).await.unwrap_or_else(|_| format!("#{channel_id}"));
         match channel_id.edit_message(&ctx.http, message_id, EditMessage::new().embed(embed.clone()).components(buttons.clone())).await {
           Ok(_) => {
             // Dashboard updated successfully
           }
           Err(e) => {
+            let channel_name = channel_id.name(&ctx.http).await.unwrap_or_else(|_| format!("#{channel_id}"));
             // Check if message was deleted (404 error)
             if e.to_string().contains("404") || e.to_string().contains("Unknown message") {
               warn!("[{}] Dashboard message was deleted in #{}, recreating...", guild_name, channel_name);
