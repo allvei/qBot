@@ -1,3 +1,15 @@
+# v0.17.3
+
+__28.11.26__
+
+## Admins
+
+__Fixed__
+
+- __Settings reset on startup__ - Server and category settings can no longer be silently reset to defaults when the bot starts. The database upgrade logic now preserves every stored value instead of only the few it knew about.
+- __Fresh installs failed to start__ - The bot no longer crashes with a database error when setting up a brand new database.
+- __Rank protection not applied to existing databases__ - The safeguard preventing rank deletion from breaking player ratings now applies to existing databases, not just new ones.
+
 # v0.17.2
 
 __27.11.26__
