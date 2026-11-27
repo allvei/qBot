@@ -44,7 +44,7 @@ pub fn show_log_panel(ui: &mut egui::Ui, state: &GuiSharedState) {
     scroll_state.store(ui.ctx(), scroll_id);
   }
 
-  ScrollArea::vertical().id_source(scroll_id).stick_to_bottom(stick_to_bottom).show(ui, |ui: &mut egui::Ui| {
+  ScrollArea::vertical().id_salt(scroll_id).stick_to_bottom(stick_to_bottom).show(ui, |ui: &mut egui::Ui| {
     if logs.is_empty() {
       ui.vertical_centered(|ui| {
         ui.add_space(50.0);

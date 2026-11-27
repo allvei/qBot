@@ -146,7 +146,7 @@ impl Manager {
     self
       .active_score_submissions
       .get(&key)
-      .map(|(user_id, start_time)| {
+      .and_then(|(user_id, start_time)| {
         // Remove stale submissions older than 5 minutes
         if start_time.elapsed().unwrap_or(std::time::Duration::from_secs(0)) > std::time::Duration::from_secs(300) {
           None
@@ -154,7 +154,6 @@ impl Manager {
           Some(*user_id)
         }
       })
-      .flatten()
   }
 
   /// Set a score submission as in progress
@@ -201,7 +200,7 @@ impl Manager {
     self
       .active_match_starts
       .get(&key)
-      .map(|(user_id, start_time)| {
+      .and_then(|(user_id, start_time)| {
         // Remove stale starts older than 5 minutes
         if start_time.elapsed().unwrap_or(std::time::Duration::from_secs(0)) > std::time::Duration::from_secs(300) {
           None
@@ -209,7 +208,6 @@ impl Manager {
           Some(*user_id)
         }
       })
-      .flatten()
   }
 
   /// Set a match start as in progress
@@ -426,7 +424,7 @@ impl Manager {
         (action.clone(), age_secs)
       })
       .collect();
-    locks.sort_by(|a, b| b.1.cmp(&a.1)); // Sort by age descending
+    locks.sort_by_key(|x| std::cmp::Reverse(x.1)); // Sort by age descending
     (count, locks)
   }
 

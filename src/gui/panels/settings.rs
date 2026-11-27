@@ -166,7 +166,7 @@ fn show_config_editor(ui: &mut egui::Ui, state: &GuiSharedState) {
         .and_then(|id| guilds.iter().find(|(gid, _)| *gid == id).map(|(_, name)| name.as_str()))
         .unwrap_or("Select guild...");
 
-      egui::ComboBox::from_id_source("guild_selector")
+      egui::ComboBox::from_id_salt("guild_selector")
         .selected_text(selected_text)
         .show_ui(ui, |ui| {
           for (id, guild_name) in &guilds {

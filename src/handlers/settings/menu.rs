@@ -33,7 +33,7 @@ pub fn ensure_component_limit(components: Vec<CAR>) -> Result<Vec<CAR>, String> 
           let mut combined_row = row1.clone();
           combined_row.extend(row2.clone());
           result[i - 1] = CAR::Buttons(combined_row);
-          result.remove(i);
+          let _ = result.remove(i);
           combined = true;
           break;
         }

@@ -60,25 +60,6 @@ fn add_waiting_field(embed: serenity::all::CreateEmbed, fmt_label: &str, current
   embed.field(format!("{fmt_label} - Idle ({current}/{quota})"), message, false)
 }
 
-/// Create a button interaction response with proper error handling
-async fn create_button_response(ctx: &Context, interaction: &serenity::all::ComponentInteraction, response_type: ButtonResponseType, content: &str) -> Result<()> {
-  let response = match response_type {
-    ButtonResponseType::Acknowledge => CIR::Acknowledge,
-    ButtonResponseType::Message => CIR::Message(CIRM::new().content(content).ephemeral(true)),
-    ButtonResponseType::Update => CIR::UpdateMessage(CIRM::new().content(content)),
-  };
-
-  interaction.create_response(&ctx.http, response).await?;
-  Ok(())
-}
-
-#[derive(Debug)]
-enum ButtonResponseType {
-  Acknowledge,
-  Message,
-  Update,
-}
-
 /// Helper struct to hold team data for display
 struct TeamDisplay {
   red: Vec<crate::models::SessionPlayer>,
@@ -1143,7 +1124,7 @@ impl Category {
         // Revert Push → Hot so the session doesn't get stuck on "Moving players to team channels..."
         if let Some(fmt) = self.format_mut(fmt_id) {
           if let Some(push_session) = fmt.sessions.iter_mut().find(|s| s.status == crate::models::SessionStatus::Push) {
-            push_session.hot();
+            let _ = push_session.hot();
           }
         }
         self.queue_dash_update(cc.ctx, guild_id).await;
@@ -2110,20 +2091,8 @@ impl Category {
 
     // Check bot permissions for @here
     let ping_channel = if self.channels.ping_channel.get() > 1 { self.channels.ping_channel } else { self.channels.dashboard };
-    let can_mention = if let Ok(channel) = cc.ctx.http.get_channel(ping_channel).await {
-      if let Some(guild_channel) = channel.guild() {
-        let bot_id = cc.ctx.cache.current_user().id;
-        if let Ok(permissions) = guild_channel.permissions_for_user(&cc.ctx.cache, bot_id) {
-          permissions.mention_everyone()
-        } else {
-          false
-        }
-      } else {
-        false
-      }
-    } else {
-      false
-    };
+    let bot_id = cc.ctx.cache.current_user().id;
+    let can_mention = crate::util::cached_channel_permissions(&cc.ctx.cache, guild_id, ping_channel, bot_id).map(|p| p.mention_everyone()).unwrap_or(false);
 
     if !can_mention {
       cc.reply_ephemeral("Bot doesn't have permission to ping @here in the ping channel.").await?;

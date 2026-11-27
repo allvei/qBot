@@ -131,7 +131,9 @@ impl PlayerRepository {
 
     // Try to get display name (nickname) if guild context is available
     if let Some(guild_id) = guild_id {
-      player.tag = ctx.cache.member(guild_id, user_id).unwrap().display_name().to_string();
+      if let Some(member) = ctx.cache.guild(guild_id).and_then(|g| g.members.get(&user_id).cloned()) {
+        player.tag = member.display_name().to_string();
+      }
     }
 
     Ok(player)

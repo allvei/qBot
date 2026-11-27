@@ -30,7 +30,7 @@ fn find_session(manager: &mut Manager, guild_id: u64, category_id: u8, fmt_id: u
 //   index (0-based): 0→Red, 1→Blu, 2→Blu, 3→Red, 4→Red, 5→Blu, …
 pub fn bch_assign_teams(players: &mut [SessionPlayer]) {
   // Sort descending by ELO
-  players.sort_by(|a, b| b.player.elo.cmp(&a.player.elo));
+  players.sort_by_key(|p| std::cmp::Reverse(p.player.elo));
   for (i, sp) in players.iter_mut().enumerate() {
     sp.team = Some(match (i / 2) % 2 == 0 {
       true => {
@@ -186,7 +186,7 @@ pub async fn handle_command(
       match new_state {
         SessionStatus::Idle => session.idle(),
         SessionStatus::Hot => {
-          session.hot();
+          let _ = session.hot();
         }
         SessionStatus::Push => session.push(),
         SessionStatus::Live => session.live(),
@@ -256,7 +256,7 @@ pub async fn handle_command(
     GuiCommand::ForceQuotaMet { guild_id, category_id, fmt_id } => {
       let fmt = find_format(manager, guild_id, category_id, fmt_id)?;
       if let Some(session) = fmt.sessions.iter_mut().find(|s| s.is_idle()) {
-        session.hot();
+        let _ = session.hot();
         info!("ForceQuotaMet — idle session forced to Hot");
       } else {
         warn!("ForceQuotaMet — no idle session found");
@@ -292,7 +292,7 @@ pub async fn handle_command(
         session.pool.push(SessionPlayer::add(player));
       }
       // Hot → assign teams → Live
-      session.hot();
+      let _ = session.hot();
       let pool_len = session.pool.len().min(quota);
       bch_assign_teams(&mut session.pool[..pool_len]);
       session.live();
@@ -319,7 +319,7 @@ pub async fn handle_command(
           let player = Player::add(fake_uid, format!("Conc{}_{}", game_i, p_i), crate::DEFAULT_QUEUE_EXPIRATION, None, None);
           new_session.pool.push(SessionPlayer::add(player));
         }
-        new_session.hot();
+        let _ = new_session.hot();
         bch_assign_teams(&mut new_session.pool);
         new_session.live();
         fmt.sessions.push(new_session);
@@ -333,7 +333,7 @@ pub async fn handle_command(
       let quota = fmt.quota as usize;
       if let Some(session) = fmt.sessions.iter().find(|s| !s.pool.is_empty()) {
         let mut players: Vec<_> = session.pool.iter().take(quota).map(|p| (p.player.tag.clone(), p.player.elo)).collect();
-        players.sort_by(|a, b| b.1.cmp(&a.1));
+        players.sort_by_key(|x| std::cmp::Reverse(x.1));
         info!("TestBalanceMethods — top {} players by ELO:", players.len());
         for (tag, elo) in &players {
           info!("  {} — {}", tag, elo);

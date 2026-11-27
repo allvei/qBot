@@ -1,7 +1,6 @@
 pub mod helpers;
 pub mod migrations;
 pub mod repo;
-pub mod validator;
 
 use anyhow::Result;
 use serenity::all::{Context as Ctx, GuildId as GI, UserId as UI};

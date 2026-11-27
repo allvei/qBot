@@ -138,7 +138,7 @@ pub async fn create_category_channels(
   use serenity::all::{CreateChannel, CreateEmbed, CreateMessage, PermissionOverwrite, PermissionOverwriteType, Permissions};
 
   let guild = guild_id.to_partial_guild(&ctx.http).await?;
-  let guild_name = guild_name(ctx, &db, guild_id).await;
+  let guild_name = guild_name(ctx, db, guild_id).await;
 
   // Get bot's user ID and find bot's integration role
   let bot_user_id = ctx.cache.current_user().id;
@@ -523,7 +523,6 @@ enum ConfigField {
   Red,
   Blue,
   Runner,
-  Admin,
 }
 
 impl ConfigField {
@@ -535,13 +534,12 @@ impl ConfigField {
       Self::Red => config.red_channel = Some(value),
       Self::Blue => config.blue_channel = Some(value),
       Self::Runner => config.runner_role = Some(value),
-      Self::Admin => config.admin_role = Some(value),
     }
   }
 
   fn format_mention(&self, id: u64) -> String {
     match self {
-      Self::Runner | Self::Admin => format!("<@&{id}>"),
+      Self::Runner => format!("<@&{id}>"),
       _ => format!("<#{id}>"),
     }
   }
@@ -1030,14 +1028,14 @@ async fn save_and_create_category(
   }
 
   // Initialize default ranks
-  let guild_name = guild_name(ctx, &db, guild_id).await;
+  let guild_name = guild_name(ctx, db, guild_id).await;
   info!("[{}] Initializing default ranks", guild_name);
   if let Err(e) = db.ranks.init_default_ranks(guild_id).await {
     warn!("[{}] Failed to initialize default ranks: {}", guild_name, e);
   }
 
   // Derive category from dashboard channel's parent
-  let category = ctx.cache.channel(CI::new(dashboard_channel)).and_then(|ch| ch.parent_id).map(|id| id.get()).unwrap_or(0);
+  let category = crate::util::cached_channel(&ctx.cache, guild_id, CI::new(dashboard_channel)).and_then(|ch| ch.parent_id).map(|id| id.get()).unwrap_or(0);
 
   // Create category in database
   let category_config = crate::db::repo::category::CategoryConfig {
@@ -1059,7 +1057,7 @@ async fn save_and_create_category(
 
 /// Helper function to finalize category setup by loading it into manager and immediately updating dashboard
 async fn finalize_category_setup(ctx: &Context, db: &Arc<Database>, manager: &Arc<Mutex<Manager>>, guild_id: GI, dashboard_msg_id: u64) -> Result<()> {
-  let guild_name = guild_name(ctx, &db, guild_id).await;
+  let guild_name = guild_name(ctx, db, guild_id).await;
 
   // Load the category from database
   match db.categories.get_categories_for_guild(guild_id).await {
@@ -1105,7 +1103,7 @@ async fn handle_categorylink_blue_selection(
 ) -> Result<()> {
   let user_id = interaction.user.id;
   let guild_id = interaction.guild_id.ok_or_else(|| anyhow!("Guild ID not found"))?;
-  let guild_name = guild_name(ctx, &db, guild_id).await;
+  let guild_name = guild_name(ctx, db, guild_id).await;
 
   SETUP_STATE.update_setup(user_id, guild_id, |config| {
     config.blue_channel = Some(channel_id);
@@ -1159,7 +1157,7 @@ async fn handle_categorylink_blue_selection(
   use serenity::all::MessageId;
 
   // Derive category from dashboard channel's parent
-  let category_id = ctx.cache.channel(dashboard_channel).and_then(|ch| ch.parent_id).unwrap_or(CI::new(1));
+  let category_id = crate::util::cached_channel(&ctx.cache, guild_id, dashboard_channel).and_then(|ch| ch.parent_id).unwrap_or(CI::new(1));
 
   let mut temp_category = Category::new(
     guild_id,

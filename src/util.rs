@@ -274,6 +274,27 @@ pub fn future_timestamp(duration_secs: u64, style: Style) -> String {
   format!("<t:{}:{}>", future_timestamp, style.as_char())
 }
 
+
+/// Look up a guild channel in the cache without hitting the HTTP API
+pub fn cached_channel(cache: &serenity::all::Cache, guild_id: serenity::all::GuildId, channel_id: serenity::all::ChannelId) -> Option<serenity::all::GuildChannel> {
+  cache.guild(guild_id).and_then(|guild| guild.channels.get(&channel_id).cloned())
+}
+
+/// Look up a channel in the cache when the guild is unknown (scans cached guilds)
+pub fn cached_channel_any(cache: &serenity::all::Cache, channel_id: serenity::all::ChannelId) -> Option<serenity::all::GuildChannel> {
+  cache.guilds().into_iter().find_map(|gid| cache.guild(gid).and_then(|g| g.channels.get(&channel_id).cloned()))
+}
+
+/// Compute a member's permissions in a channel from the cache, considering
+/// channel permission overwrites. None when the guild, channel or member is uncached.
+pub fn cached_channel_permissions(cache: &serenity::all::Cache, guild_id: serenity::all::GuildId, channel_id: serenity::all::ChannelId, user_id: serenity::all::UserId) -> Option<serenity::all::Permissions> {
+  cache.guild(guild_id).and_then(|guild| {
+    let channel = guild.channels.get(&channel_id)?;
+    let member = guild.members.get(&user_id)?;
+    Some(guild.user_permissions_in(channel, member))
+  })
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

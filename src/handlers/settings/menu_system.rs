@@ -581,3 +581,9 @@ pub fn get_navigation_info(button_id: &str) -> Option<(&'static str, Option<usiz
         MenuPage::CategorySettings => None,
     }
 }
+
+impl Default for MenuSystem {
+  fn default() -> Self {
+    Self::new()
+  }
+}

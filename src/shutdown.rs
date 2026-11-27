@@ -167,35 +167,6 @@ impl ShutdownHandler {
     }
   }
 
-  /// Wait for active sessions to complete with timeout
-  async fn wait_for_active_sessions(&self, timeout: std::time::Duration) {
-    use std::time::Instant;
-    use tokio::time::{sleep, Duration};
-
-    let start = Instant::now();
-
-    loop {
-      let (has_active, count) = {
-        let manager = self.manager.lock().await;
-        let count = manager.count_active_sessions();
-        (count > 0, count)
-      };
-
-      if !has_active {
-        info!("All sessions completed");
-        break;
-      }
-
-      if start.elapsed() > timeout {
-        warn!("Timeout waiting for sessions to complete ({} still active)", count);
-        break;
-      }
-
-      info!("Waiting for {} active session(s) to complete... ({}s elapsed)", count, start.elapsed().as_secs());
-      sleep(Duration::from_secs(10)).await;
-    }
-  }
-
   /// Save current manager state to database
   pub async fn save_manager_state(&self) {
     let manager = self.manager.lock().await;

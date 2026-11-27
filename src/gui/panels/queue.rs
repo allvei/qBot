@@ -27,7 +27,7 @@ pub fn show_queue_panel(ui: &mut egui::Ui, state: &GuiSharedState) {
   sel_guild = sel_guild.min(manager.qguilds.len().saturating_sub(1));
 
   // ── Sidebar: guild list ────────────────────────────────────────────────────
-  egui::Panel::left("q_guild_panel").resizable(false).exact_width(160.0).show_inside(ui, |ui| {
+  egui::Panel::left("q_guild_panel").resizable(false).exact_size(160.0).show_inside(ui, |ui| {
     ui.add_space(4.0);
     ui.label(RichText::new("Guilds").strong());
     ui.separator();
@@ -42,7 +42,7 @@ pub fn show_queue_panel(ui: &mut egui::Ui, state: &GuiSharedState) {
       } else {
         ui.visuals().text_color()
       };
-      let label = egui::SelectableLabel::new(selected, egui::RichText::new(&guild.name).color(text_color));
+      let label = egui::Button::selectable(selected, egui::RichText::new(&guild.name).color(text_color));
       let resp = ui.add(label).on_hover_text(format!("ID: {}", guild.id.get()));
       if resp.clicked() {
         sel_guild = g_idx;

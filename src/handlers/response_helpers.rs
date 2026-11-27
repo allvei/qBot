@@ -80,6 +80,7 @@ impl SettingsDisplay {
 }
 
 /// Extension trait for common response patterns on command contexts
+#[allow(async_fn_in_trait)]
 pub trait ResponseExt {
   /// Send an ephemeral success message
   async fn reply_success(&self, title: &str, description: &str) -> Result<()>;

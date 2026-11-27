@@ -68,6 +68,7 @@ impl eframe::App for MyApp {
     self.trigger_shutdown();
   }
 
+  #[allow(deprecated)] // egui 0.34 deprecated top-level Panel::show; migrating the panel layout is a separate refactor
   fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
     let ctx = ui.ctx();
 
@@ -81,7 +82,7 @@ impl eframe::App for MyApp {
       ctx.set_visuals(visuals);
 
       // Apply font size
-      let mut style = (*ctx.style()).clone();
+      let mut style = (*ctx.global_style()).clone();
       style.text_styles.insert(
         egui::TextStyle::Body,
         egui::FontId::new(settings.font_size, egui::FontFamily::Proportional),
@@ -94,7 +95,7 @@ impl eframe::App for MyApp {
         egui::TextStyle::Heading,
         egui::FontId::new(settings.font_size * 1.3, egui::FontFamily::Proportional),
       );
-      ctx.set_style(style);
+      ctx.set_global_style(style);
     }
 
     // Handle keyboard shortcuts

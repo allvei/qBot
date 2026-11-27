@@ -15,7 +15,6 @@ use tokio::sync::{mpsc, oneshot, Mutex};
 use tracing::{debug, error, info, warn};
 
 use crate::commands;
-use crate::db::migrations::DatabaseMigrations;
 use crate::db::repo::CategoryRepository;
 use crate::gui::command_handler;
 use crate::gui::commands::GuiCommand;
@@ -237,13 +236,8 @@ impl Application {
 
   /// Setup database connection and run migrations
   async fn setup_database(database_url: &str) -> Result<Arc<Database>> {
-    let db = Arc::new(Database::new(database_url).await?);
-
-    let migrations = DatabaseMigrations::new(db.pool());
-    migrations.create_tables().await?;
-    migrations.verify_schemas().await?;
-
-    Ok(db)
+    // Database::new runs create_tables + verify_schemas itself
+    Ok(Arc::new(Database::new(database_url).await?))
   }
 
   /// Create and configure Discord client

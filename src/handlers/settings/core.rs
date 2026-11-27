@@ -467,25 +467,6 @@ pub async fn handle_settings_modal(ctx: &Context, interaction: &MI, db: &Arc<Dat
   Ok(())
 }
 
-/// Update settings and rebuild embed/buttons for response
-async fn update_settings_and_respond<F, Fut>(interaction: &CI, ctx: &Context, db: &Database, user_id: UI, update_fn: F) -> Result<()>
-where
-  F: FnOnce() -> Fut,
-  Fut: std::future::Future<Output = anyhow::Result<()>>,
-{
-  // Apply the settings update
-  update_fn().await?;
-
-  // Get updated settings and rebuild UI
-  let settings = db.players.get_prefs(user_id).await?;
-  let system = get_user_prefs_menu_system();
-
-  if let Some(response) = system.build_response(UserPrefsPage::Main, &settings) {
-    interaction.create_response(&ctx.http, response).await?;
-  }
-  Ok(())
-}
-
 /// Update the settings menu embed (for modal interactions)
 async fn update_settings_menu_from_modal(ctx: &Context, interaction: &MI, db: &Arc<Database>) -> Result<()> {
   let user_id = interaction.user.id;
@@ -514,11 +495,6 @@ async fn update_settings_menu_from_modal(ctx: &Context, interaction: &MI, db: &A
   Ok(())
 }
 
-/// Create a standard update response with embed and components
-fn create_update_response(embed: CE, components: Vec<CAR>) -> CIR {
-  CIR::UpdateMessage(CIRM::new().embed(embed).components(components))
-}
-
 /// Parse channel ID from hex string
 pub fn parse_cid(hex_str: &str) -> Result<CHID> {
   Ok(CHID::new(u64::from_str_radix(hex_str, 16)?))
@@ -536,11 +512,6 @@ pub fn parse_opt_cid(hex_str: &str) -> Result<Option<CHID>> {
 /// Parse message ID from hex string
 pub fn parse_mid(hex_str: &str) -> Result<u64> {
   Ok(u64::from_str_radix(hex_str, 16)?)
-}
-
-/// Create a standard settings embed with title and description
-fn create_settings_embed(title: &str, description: &str, color: u32) -> CE {
-  CE::new().title(title).description(description).color(color)
 }
 
 /// Build ping settings response with proper button state

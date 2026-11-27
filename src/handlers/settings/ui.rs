@@ -1,6 +1,6 @@
 use serenity::all::{
-  Context, CreateActionRow as CAR, CreateButton as CB, CreateEmbed as CE, CreateInputText as CIT, CreateInteractionResponse as CIR, CreateInteractionResponseMessage as CIRM, CreateSelectMenu as CSM,
-  CreateSelectMenuKind as CSMK, CreateSelectMenuOption as CSMO, GuildId as GI, InputTextStyle as ITS, RoleId, ButtonStyle as BS, UserId as UI,
+  Context, CreateActionRow as CAR, CreateButton as CB, CreateEmbed as CE, CreateInteractionResponse as CIR, CreateInteractionResponseMessage as CIRM, CreateSelectMenu as CSM,
+  CreateSelectMenuKind as CSMK, CreateSelectMenuOption as CSMO, GuildId as GI, RoleId, ButtonStyle as BS, UserId as UI,
 };
 
 use crate::handlers::settings::{get_all_rank_roles, get_rank_settings, get_guild_config, ServerSettings};
@@ -127,50 +127,10 @@ pub fn build_category_selector(categories: &[crate::models::Category]) -> CAR {
   CAR::SelectMenu(CSM::new("category_settings_select", CSMK::String { options }).placeholder("Select a category...").min_values(1).max_values(1))
 }
 
-/// Create a short text input field for modals
-fn create_input_sh(label: &str, id: &str, placeholder: &str) -> CAR {
-  CAR::InputText(CIT::new(ITS::Short, label, id).placeholder(placeholder).required(true))
-}
-
-/// Create a short text input field with value for modals
-fn create_value_input_sh(label: &str, id: &str, placeholder: &str, value: &str) -> CAR {
-  CAR::InputText(CIT::new(ITS::Short, label, id).placeholder(placeholder).value(value).required(true))
-}
-
-/// Create a short text input field with optional value for modals
-fn create_short_input_opt(label: &str, id: &str, placeholder: &str, value: &str) -> CAR {
-  CAR::InputText(CIT::new(ITS::Short, label, id).placeholder(placeholder).value(value).required(false))
-}
-
-/// Create a short text input field with constraints for modals
-fn create_input_sh_cap(label: &str, id: &str, placeholder: &str, min_len: u16, max_len: u16) -> CAR {
-  CAR::InputText(CIT::new(ITS::Short, label, id).placeholder(placeholder).required(true).min_length(min_len).max_length(max_len))
-}
-
-/// Create a short text input field with value and constraints for modals
-fn create_value_input_sh_cap(label: &str, id: &str, placeholder: &str, value: &str, min_len: u16, max_len: u16) -> CAR {
-  CAR::InputText(CIT::new(ITS::Short, label, id).placeholder(placeholder).value(value).required(true).min_length(min_len).max_length(max_len))
-}
-
-/// Create a paragraph text input field for modals
-fn create_paragraph_input(label: &str, id: &str, placeholder: &str) -> CAR {
-  CAR::InputText(CIT::new(ITS::Paragraph, label, id).placeholder(placeholder).required(false))
-}
-
-/// Create a paragraph text input field with value for modals
-fn create_paragraph_input_with_value(label: &str, id: &str, placeholder: &str, value: &str) -> CAR {
-  CAR::InputText(CIT::new(ITS::Paragraph, label, id).placeholder(placeholder).value(value).required(false))
-}
-
-/// Create a paragraph text input field with constraints for modals
-fn create_paragraph_input_constrained(label: &str, id: &str, placeholder: &str, max_len: u16) -> CAR {
-  CAR::InputText(CIT::new(ITS::Paragraph, label, id).placeholder(placeholder).required(false).max_length(max_len))
-}
-
 /// Build a CIR navigating back to the main guild config page
 pub async fn nav_guild_config(ctx: &Context, db: &Arc<Database>, guild_id: GI) -> Result<CIR> {
   let settings = get_guild_config(db, guild_id).await?;
-  let guild_name = guild_name(ctx, &db, guild_id).await;
+  let guild_name = guild_name(ctx, db, guild_id).await;
   let embed = build_guild_config_embed(&settings, &guild_name);
   let buttons = build_guild_config_buttons(&settings, &guild_name);
   Ok(CIR::UpdateMessage(CIRM::new().embed(embed).components(buttons)))
@@ -178,7 +138,7 @@ pub async fn nav_guild_config(ctx: &Context, db: &Arc<Database>, guild_id: GI) -
 
 /// Build a CIR navigating back to the server configuration page
 pub async fn nav_server_config(ctx: &Context, db: &Arc<Database>, guild_id: GI) -> Result<CIR> {
-  let guild_name = guild_name(ctx, &db, guild_id).await;
+  let guild_name = guild_name(ctx, db, guild_id).await;
   let system = get_menu_system();
   system.build_response(MenuPage::ServerConfig, &guild_name)
     .ok_or_else(|| anyhow::anyhow!("Failed to build server config response"))
@@ -186,7 +146,7 @@ pub async fn nav_server_config(ctx: &Context, db: &Arc<Database>, guild_id: GI) 
 
 /// Build a CIR for the roles configuration sub-menu
 pub async fn nav_roles_config(ctx: &Context, db: &Arc<Database>, guild_id: GI) -> Result<CIR> {
-  let guild_name = guild_name(ctx, &db, guild_id).await;
+  let guild_name = guild_name(ctx, db, guild_id).await;
   let settings = get_guild_config(db, guild_id).await?;
   let system = get_menu_system();
 
@@ -213,7 +173,7 @@ pub async fn nav_roles_config(ctx: &Context, db: &Arc<Database>, guild_id: GI) -
 
 /// Build a CIR for the ELO configuration sub-menu
 pub async fn nav_elo_config(ctx: &Context, db: &Arc<Database>, guild_id: GI, _page: usize) -> Result<CIR> {
-  let guild_name = guild_name(ctx, &db, guild_id).await;
+  let guild_name = guild_name(ctx, db, guild_id).await;
   let system = get_menu_system();
 
   // Get toggle states for ELO settings (filter SERVER_CONFIG_TOGGLES for ELO-related columns)
@@ -256,7 +216,7 @@ pub async fn nav_elo_config(ctx: &Context, db: &Arc<Database>, guild_id: GI, _pa
 
 /// Build a CIR for the general configuration sub-menu
 pub async fn nav_general_config(ctx: &Context, db: &Arc<Database>, guild_id: GI) -> Result<CIR> {
-  let guild_name = guild_name(ctx, &db, guild_id).await;
+  let guild_name = guild_name(ctx, db, guild_id).await;
   let settings = get_guild_config(db, guild_id).await?;
   let system = get_menu_system();
 
@@ -296,7 +256,7 @@ pub async fn nav_general_config(ctx: &Context, db: &Arc<Database>, guild_id: GI)
 
 /// Build a CIR for the VC configuration sub-menu
 pub async fn nav_vc_config(ctx: &Context, db: &Arc<Database>, guild_id: GI, _page: usize) -> Result<CIR> {
-  let guild_name = guild_name(ctx, &db, guild_id).await;
+  let guild_name = guild_name(ctx, db, guild_id).await;
   let system = get_menu_system();
 
   // Get toggle states for VC settings (filter SERVER_CONFIG_TOGGLES for VC-related columns)
@@ -335,7 +295,7 @@ pub async fn nav_vc_config(ctx: &Context, db: &Arc<Database>, guild_id: GI, _pag
 
 /// Build a CIR navigating back to the rank configuration page
 pub async fn nav_rank_config(ctx: &Context, db: &Arc<Database>, guild_id: GI) -> Result<CIR> {
-  let guild_name = guild_name(ctx, &db, guild_id).await;
+  let guild_name = guild_name(ctx, db, guild_id).await;
   let rank_roles = get_all_rank_roles(db, guild_id).await?;
   let (toggle_states, default_rank_role) = get_rank_settings(db, guild_id).await?;
   let display = RankConfigDisplay { guild_name: guild_name.clone(), rank_roles, toggle_states, default_rank_role };
@@ -346,7 +306,7 @@ pub async fn nav_rank_config(ctx: &Context, db: &Arc<Database>, guild_id: GI) ->
 
 /// Build a CIR navigating back to the category list page
 pub async fn nav_category_list(ctx: &Context, db: &Arc<Database>, guild_id: GI) -> Result<CIR> {
-  let guild_name = guild_name(ctx, &db, guild_id).await;
+  let guild_name = guild_name(ctx, db, guild_id).await;
   let categories = db.categories.get_categories_for_guild(guild_id).await?;
   let display = CategoryListDisplay { guild_name, categories };
   let embed = display.build_embed();

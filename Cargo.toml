@@ -35,3 +35,10 @@ eframe             = "0.34"
 winit              = { version = "0.30", features = ["x11"] }
 egui               = "0.34"  
 egui-phosphor      = "0.12"  
+
+# Handler functions legitimately carry ctx/db/manager/guild parameters; splitting them
+# would add indirection without clarity. Serenity types are inherently complex.
+[lints.clippy]
+too_many_arguments = "allow"
+type_complexity = "allow"
+should_implement_trait = "allow"

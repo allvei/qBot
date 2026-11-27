@@ -55,7 +55,7 @@ pub async fn handle_player_settings_rank_select(ctx: &Context, interaction: &CI,
 
   let target_uid = UI::new(target_user_id);
   let guild_id = interaction.guild_id.expect("Guild ID not found");
-  let guild_name = guild_name(ctx, &db, guild_id).await;
+  let guild_name = guild_name(ctx, db, guild_id).await;
   let target_tag = get_user_tag(ctx, target_uid, db).await;
   // Get the selected role ID from the select menu
   let selected_role_id_str = match &interaction.data.kind {
@@ -396,7 +396,7 @@ pub async fn handle_player_settings_modal(ctx: &Context, interaction: &MI, db: &
           }
         }
       } else {
-        let guild_name = crate::models::constants::guild_name(ctx, &db, guild_id).await;
+        let guild_name = crate::models::constants::guild_name(ctx, db, guild_id).await;
         warn!("[{}] Failed to get server when checking if player {} is queued", guild_name, target_tag);
       }
 
@@ -435,18 +435,15 @@ pub async fn handle_player_settings_modal(ctx: &Context, interaction: &MI, db: &
     // Update in-memory player data and dashboards where this player is queued
     {
       let mut manager_lock = manager.lock().await;
-      let mut found_in_queue = false;
 
       if let Ok(server) = manager_lock.get_qguild(guild_id) {
         for category in &mut server.categories {
-          if category.for_each_player_mut(target_uid, |session_player| {
+          category.for_each_player_mut(target_uid, |session_player| {
             session_player.player.dynamic_elo = dynamic_elo;
-          }) {
-            found_in_queue = true;
-          }
+          });
         }
       } else {
-        let guild_name = crate::models::constants::guild_name(ctx, &db, guild_id).await;
+        let guild_name = crate::models::constants::guild_name(ctx, db, guild_id).await;
         warn!("[{}] Failed to get server when checking if player {} is queued", guild_name, target_tag);
       }
 

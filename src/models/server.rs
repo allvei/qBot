@@ -1298,7 +1298,7 @@ impl Category {
     for tc in teams_to_remove {
       self.channels.teams.retain(|t| t.red_vc != tc.red_vc && t.blu_vc != tc.blu_vc);
       // Also remove from database
-      let guild_name = crate::models::constants::guild_name(ctx, &db, guild_id).await;
+      let guild_name = crate::models::constants::guild_name(ctx, db, guild_id).await;
       let category_name = self.name.as_deref().unwrap_or("Unknown");
       if let Err(e) = db.teams.remove_team(guild_id, tc.red_vc, tc.blu_vc, &guild_name, category_name).await {
         warn!("Failed to remove deleted team channels from database: {}", e);
@@ -1323,24 +1323,24 @@ impl Category {
     // look up the queue VC's parent category from Discord
     let category = {
       let cat = self.channels.category;
-      if let Some(ch) = ctx.cache.channel(cat) {
+      if let Some(ch) = crate::util::cached_channel(&ctx.cache, guild_id, cat) {
         if ch.kind == ChannelType::Category {
           cat
         } else if let Some(parent) = ch.parent_id {
           parent
         } else {
           // channels.category is not a category and has no parent - try queue VC
-          ctx.cache.channel(self.channels.queue_vc).and_then(|qvc| qvc.parent_id).ok_or_else(|| anyhow!("No valid category found for team VC creation"))?
+          crate::util::cached_channel(&ctx.cache, guild_id, self.channels.queue_vc).and_then(|qvc| qvc.parent_id).ok_or_else(|| anyhow!("No valid category found for team VC creation"))?
         }
       } else {
         // Not in cache - try queue VC's parent
-        ctx.cache.channel(self.channels.queue_vc).and_then(|qvc| qvc.parent_id).ok_or_else(|| anyhow!("No valid category found for team VC creation"))?
+        crate::util::cached_channel(&ctx.cache, guild_id, self.channels.queue_vc).and_then(|qvc| qvc.parent_id).ok_or_else(|| anyhow!("No valid category found for team VC creation"))?
       }
     };
     // Update stored category if it was wrong
     if category != self.channels.category {
-      let new_name = ctx.cache.channel(category).map(|c| c.name.clone()).unwrap_or_else(|| category.to_string());
-      let old_name = ctx.cache.channel(self.channels.category).map(|c| c.name.clone()).unwrap_or_else(|| self.channels.category.to_string());
+      let new_name = crate::util::cached_channel(&ctx.cache, guild_id, category).map(|c| c.name.clone()).unwrap_or_else(|| category.to_string());
+      let old_name = crate::util::cached_channel(&ctx.cache, guild_id, self.channels.category).map(|c| c.name.clone()).unwrap_or_else(|| self.channels.category.to_string());
       info!("Resolved team VC category to {} (was {})", new_name, old_name);
       self.channels.category = category;
     }
@@ -1367,7 +1367,7 @@ impl Category {
     }
 
     // Log with user-friendly message
-    let guild_name = crate::models::constants::guild_name(ctx, &db, guild_id).await;
+    let guild_name = crate::models::constants::guild_name(ctx, db, guild_id).await;
     let category_name = self.name.as_deref().unwrap_or("Unknown");
     let prefix = crate::log::log_prefix_category(&guild_name, category_name);
 
@@ -1399,7 +1399,7 @@ impl Category {
     let (keep, mut removable): (Vec<_>, Vec<_>) = self.channels.teams.iter().cloned().partition(|t| occupied.iter().any(|o| o.red_vc == t.red_vc && o.blu_vc == t.blu_vc));
 
     // Sort removable by set_index descending so higher-numbered sets are deleted first
-    removable.sort_by(|a, b| b.set_index.cmp(&a.set_index));
+    removable.sort_by_key(|t| std::cmp::Reverse(t.set_index));
 
     // If keep_minimum and not forced, preserve one free pair (the lowest-numbered one survives)
     let min_free = if !force && self.team_vc_settings.keep_minimum && keep.is_empty() { 1 } else { 0 };
@@ -1416,8 +1416,8 @@ impl Category {
         let red_vc = tc.red_vc;
         let blu_vc = tc.blu_vc;
         let set_idx = tc.set_index;
-        let red_name = ctx.cache.channel(red_vc).map(|c| c.name.clone()).unwrap_or_else(|| red_vc.to_string());
-        let blu_name = ctx.cache.channel(blu_vc).map(|c| c.name.clone()).unwrap_or_else(|| blu_vc.to_string());
+        let red_name = crate::util::cached_channel_any(&ctx.cache, red_vc).map(|c| c.name.clone()).unwrap_or_else(|| red_vc.to_string());
+        let blu_name = crate::util::cached_channel_any(&ctx.cache, blu_vc).map(|c| c.name.clone()).unwrap_or_else(|| blu_vc.to_string());
         vec![
           tokio::spawn(async move { (red_vc, red_vc.delete(&http).await, "RED", red_name, set_idx) }),
           tokio::spawn({
@@ -1837,11 +1837,15 @@ impl Category {
       let idle_session = &mut sg.sessions[idle_session_idx];
       idle_session.match_ended_at = Some(std::time::SystemTime::now());
       for player in selected_players {
-        idle_session.add_player_in_vc(player);
+        if let Err(e) = idle_session.add_ply(player, true) {
+          warn!("pull_fmt: failed to re-add player to queue: {e}");
+        }
       }
       // Add fatkidded players to the end of the queue (not removed, just moved to back)
       for player in fatkidded_players {
-        idle_session.add_player_in_vc(player);
+        if let Err(e) = idle_session.add_ply(player, true) {
+          warn!("pull_fmt: failed to re-add player to queue: {e}");
+        }
       }
     } else {
       // Queue has space for everyone, add them all
@@ -1849,7 +1853,9 @@ impl Category {
       let idle_session = &mut sg.sessions[idle_session_idx];
       idle_session.match_ended_at = Some(std::time::SystemTime::now());
       for player in players_to_add {
-        idle_session.add_player_in_vc(player);
+        if let Err(e) = idle_session.add_ply(player, true) {
+          warn!("pull_fmt: failed to re-add player to queue: {e}");
+        }
       }
     }
 
@@ -1911,7 +1917,7 @@ impl Category {
     let mut non_immune: Vec<(&Player, u32)> = players_with_immunity.iter().filter(|(_, info)| !info.has_immunity).map(|(p, info)| (p, info.immunity_level)).collect();
 
     // Sort immune by level descending: players fatkidded most get priority for slots
-    immune.sort_by(|a, b| b.1.cmp(&a.1));
+    immune.sort_by_key(|x| std::cmp::Reverse(x.1));
     // Sort non-immune by level ascending: least-fatkidded get priority for remaining slots
     non_immune.sort_by_key(|(_, level)| *level);
 
@@ -2005,7 +2011,6 @@ impl Category {
 
           if player.in_vc != actual_in_vc {
             corrected.push(player.player.tag.clone());
-            let old_value = player.in_vc;
             player.in_vc = actual_in_vc;
           }
         }

@@ -117,7 +117,7 @@ pub async fn handle_change_result_button(ctx: &Context, interaction: &CI, db: &A
     }
   }
 
-  let guild_name = guild_name(ctx, &db, guild_id).await;
+  let guild_name = guild_name(ctx, db, guild_id).await;
   info!(
     "{} Runner changed match {} result from {:?} to {} (reverted ELO for {} players)",
     log_prefix_guild(&guild_name),
@@ -371,7 +371,7 @@ pub async fn handle_player_selection(
                   let mut sched = scheduler.lock().await;
                   sched.cancel_queue_expiration(guild_id, category.id, format.id, user_id);
                 }
-                let guild_name = guild_name(ctx, &db, guild_id).await;
+                let guild_name = guild_name(ctx, db, guild_id).await;
                 let category_name = category.name.as_deref().unwrap_or("Unknown");
                 let format_name = &format.name;
                 info!("{} Runner removed player {} from queue", crate::log::log_prefix_format(&guild_name, category_name, format_name), player_tag);
@@ -405,7 +405,7 @@ pub async fn handle_player_selection(
             let player_tag = format.sessions.iter().flat_map(|s| s.pool.iter()).find(|p| p.player.user_id == user_id).map(|p| p.player.tag.clone());
             let Some(hot_changed) = format.move_in_queue(user_id, to_front) else { continue };
             found = true;
-            let guild_name = guild_name(ctx, &db, guild_id).await;
+            let guild_name = guild_name(ctx, db, guild_id).await;
             let ctg_nm = category.name.as_deref().unwrap_or("Unknown");
             let fmt_nm = &format.name;
             let player_tag = player_tag.unwrap_or_default();
@@ -629,7 +629,7 @@ async fn handle_clear_queue(ctx: &Context, interaction: &CI, db: &Arc<Database>,
     drop(mgr);
   }
 
-  let guild_name = guild_name(ctx, &db, guild_id).await;
+  let guild_name = guild_name(ctx, db, guild_id).await;
   info!("{} Runner cleared queue ({} players)", log_prefix_guild(&guild_name), removed_count);
 
   let title =
@@ -681,7 +681,7 @@ pub async fn handle_remove_all(ctx: &Context, interaction: &CI, db: &Arc<Databas
     drop(mgr);
   }
 
-  let guild_name = guild_name(ctx, &db, guild_id).await;
+  let guild_name = guild_name(ctx, db, guild_id).await;
   info!("{} Runner removed all players from queue ({} players)", log_prefix_guild(&guild_name), removed_count);
 
   let title = if removed_count > 0 {

@@ -78,6 +78,7 @@ impl RowHelpers {
 }
 
 /// Trait for database migration helpers
+#[allow(async_fn_in_trait)]
 pub trait MigrationHelpers {
   /// Add a column if it doesn't exist
   async fn add_column_if_missing(&self, table: &str, column: &str, column_type: &str, default: &str) -> Result<()>;

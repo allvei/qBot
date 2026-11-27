@@ -131,7 +131,7 @@ pub async fn start_captain_draft(
 
     // Sort players by ELO to find captains
     let mut sorted_players = hot_session.pool.clone();
-    sorted_players.sort_by(|a, b| b.player.elo.cmp(&a.player.elo));
+    sorted_players.sort_by_key(|p| std::cmp::Reverse(p.player.elo));
 
     if sorted_players.len() < 2 {
       drop(mgr);

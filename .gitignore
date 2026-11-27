@@ -7,7 +7,7 @@ gui_settings.json
 
 # Local tooling and IDE config
 .cargo/
-/.devin
+/.devin/config.local.json
 /.windsurf
 .qbot_history
 qbot.code-workspace

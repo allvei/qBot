@@ -83,30 +83,8 @@ impl CommandContext<'_> {
     }
   }
 
-  /// Check if user has specific permissions
-  pub async fn check_permissions(&self, permission_type: PermissionType) -> Result<bool, anyhow::Error> {
-    let guild_id = self.guild_id()?;
-    let member = self.ctx.http.get_member(guild_id, self.intax.user.id).await?;
-
-    match permission_type {
-      PermissionType::Admin => {
-        // Check if user has administrator permissions
-        Ok(member.permissions(self.ctx.cache.clone()).map(|p| p.administrator()).unwrap_or(false))
-      }
-      PermissionType::Moderator => {
-        // Check specific role or permissions
-        // This would need to be implemented based on your bot's role system
-        Ok(false)
-      }
-    }
-  }
 }
 
-#[derive(Debug)]
-pub enum PermissionType {
-  Admin,
-  Moderator,
-}
 
 impl ComponentContext<'_> {
   /// Create a standard component response
@@ -162,23 +140,6 @@ impl ComponentContext<'_> {
     }
   }
 
-  /// Check if user has specific permissions
-  pub async fn check_permissions(&self, permission_type: PermissionType) -> Result<bool, anyhow::Error> {
-    let guild_id = self.guild_id()?;
-    let member = self.ctx.http.get_member(guild_id, self.component.user.id).await?;
-
-    match permission_type {
-      PermissionType::Admin => {
-        // Check if user has administrator permissions
-        Ok(member.permissions(self.ctx.cache.clone()).map(|p| p.administrator()).unwrap_or(false))
-      }
-      PermissionType::Moderator => {
-        // Check specific role or permissions
-        // This would need to be implemented based on your bot's role system
-        Ok(false)
-      }
-    }
-  }
 
   /// Acknowledge the component interaction
   pub async fn reply_acknowledge(&self) -> Result<(), anyhow::Error> {
