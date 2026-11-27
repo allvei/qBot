@@ -1,3 +1,19 @@
+# v0.17.2
+
+__27.11.26__
+
+## Users & Admins
+
+__Fixed__
+
+- __Extending queue time__ - Pressing Join again when your queue time is about to run out now actually extends it. Before, the dashboard showed the new time but you were still removed at the old one.
+- __Removed from the wrong queue__ - Leaving one format's queue no longer gets you removed from another queue later when the old timer runs out.
+- __Ready ping__ - The ping now always lists exactly who is still missing from the queue channel, including after players are added to or removed from the ready game.
+
+__Improved__
+
+- __Dashboard updates__ - Busy queues refresh the dashboard at most every 5 seconds instead of on every change, so Discord no longer slows down dashboard edits.
+
 # v0.17.1
 
 __03.11.26__
