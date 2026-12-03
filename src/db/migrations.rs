@@ -26,11 +26,12 @@ const GUILDS_SCHEMA: &str = "
 ";
 
 const RANKS_SCHEMA: &str = "
-  id       INTEGER PRIMARY KEY,
-  guild_id INTEGER NOT NULL,
-  name     TEXT    NOT NULL,
-  elo      INTEGER NOT NULL,
-  role_id  INTEGER NOT NULL,
+  id         INTEGER PRIMARY KEY,
+  guild_id   INTEGER NOT NULL,
+  name       TEXT    NOT NULL,
+  elo        INTEGER NOT NULL,
+  role_id    INTEGER NOT NULL,
+  off_region INTEGER NOT NULL DEFAULT 0,
   FOREIGN KEY (guild_id) REFERENCES guilds(guild_id) ON DELETE CASCADE
 ";
 
@@ -591,7 +592,8 @@ impl DatabaseMigrations {
   }
 
   async fn verify_ranks(&self) -> Result<()> {
-    let required_columns = vec!["id", "guild_id", "name", "elo", "role_id"];
+    add_column!(self, "ranks", "off_region", "INTEGER NOT NULL", "0");
+    let required_columns = vec!["id", "guild_id", "name", "elo", "role_id", "off_region"];
     self.verify_columns("ranks", &required_columns).await?;
     Ok(())
   }

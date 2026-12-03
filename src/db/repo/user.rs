@@ -240,12 +240,12 @@ impl PlayerRepository {
           Ok(rank) => rank,
           Err(_) => {
             let rank = Rank::lowest(db, guild_id).await.map_err(|_| anyhow!("No ranks configured for guild"))?;
-            crate::db::repo::rank::GuildRank::new(guild_id, rank.name.clone(), rank.elo, rank.role_id)
+            db.ranks.rank_from_role_id(guild_id, rank.role_id).await?
           }
         },
         None => {
           let rank = Rank::lowest(db, guild_id).await.map_err(|_| anyhow!("No ranks configured for guild"))?;
-          crate::db::repo::rank::GuildRank::new(guild_id, rank.name.clone(), rank.elo, rank.role_id)
+          db.ranks.rank_from_role_id(guild_id, rank.role_id).await?
         }
       };
 

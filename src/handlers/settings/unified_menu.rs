@@ -9,7 +9,7 @@
 //! Define your page enum, then use the `define_menu_system!` macro to create
 //! the menu system with compile-time guarantees that all buttons are handled.
 //!
-//! ```rust
+//! ```rust,ignore
 //! define_menu_system! {
 //!     name: MyMenuSystem,
 //!     page_enum: MyPage,

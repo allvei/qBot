@@ -655,12 +655,19 @@ pub struct ConfigToggle {
 pub const RANK_CONFIG_TOGGLES: &[ConfigToggle] = &[
     // Note: ELO-Rank linking moved to Server menu
     // Note: Dynamic ELO moved to Server menu
+  ConfigToggle {
+    column: "region_priority_enabled",
+    button_id: "server_cfg_region_priority",
+    label_on: "Regional priority enabled",
+    label_off: "Regional priority disabled",
+    default: false,
+  },
 ];
 
 /// Rank configuration display for guild config sub-menu
 pub struct RankConfigDisplay {
   pub guild_name: String,
-  pub rank_roles: Vec<(String, u16, RoleId)>, // (rank_name, elo, role_id)
+  pub rank_roles: Vec<(String, u16, RoleId, bool)>, // (rank_name, elo, role_id, off_region)
   pub toggle_states: Vec<bool>,
   pub default_rank_role: Option<RoleId>, // Discord role ID of default rank
 }
@@ -673,10 +680,10 @@ impl AsSettingsMenu for RankConfigDisplay {
     } else {
       // Category ranks by ELO
       use std::collections::HashMap;
-      let mut elo_categories: HashMap<u16, Vec<(String, RoleId)>> = HashMap::new();
+      let mut elo_categories: HashMap<u16, Vec<(String, RoleId, bool)>> = HashMap::new();
 
-      for (rank_name, elo, role_id) in &self.rank_roles {
-        elo_categories.entry(*elo).or_default().push((rank_name.clone(), *role_id));
+      for (rank_name, elo, role_id, off_region) in &self.rank_roles {
+        elo_categories.entry(*elo).or_default().push((rank_name.clone(), *role_id, *off_region));
       }
 
       // Sort ELO values
@@ -686,10 +693,10 @@ impl AsSettingsMenu for RankConfigDisplay {
       let mut desc = String::new();
       for elo in sorted_elos {
         if let Some(ranks) = elo_categories.get(&elo) {
-          let role_displays: Vec<String> = ranks.iter().map(|(_, role_id)| format!("<@&{}>", role_id.get())).collect();
+          let role_displays: Vec<String> = ranks.iter().map(|(_, role_id, off_region)| format!("<@&{}>{}", role_id.get(), if *off_region { " (off-region)" } else { "" })).collect();
 
           // Check if any of these ranks is the default
-          let is_default = ranks.iter().any(|(_, role_id)| self.default_rank_role.map(|r| r == *role_id).unwrap_or(false));
+          let is_default = ranks.iter().any(|(_, role_id, _)| self.default_rank_role.map(|r| r == *role_id).unwrap_or(false));
           let default_marker = if is_default { " (default)" } else { "" };
 
           desc.push_str(&format!("‹**{elo}**› {}{}\n", role_displays.join(", "), default_marker));
@@ -721,13 +728,13 @@ impl AsSettingsMenu for RankConfigDisplay {
     } else {
       // Detect duplicate rank names for default rank select
       let mut name_counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-      for (name, _, _) in &self.rank_roles {
+      for (name, _, _, _) in &self.rank_roles {
         *name_counts.entry(name.as_str()).or_insert(0) += 1;
       }
 
       self.rank_roles
         .iter()
-        .map(|(name, _, role_id)| {
+        .map(|(name, _, role_id, _)| {
           let is_default = self.default_rank_role.map(|r| r == *role_id).unwrap_or(false);
           let has_duplicate = name_counts.get(name.as_str()).copied().unwrap_or(0) > 1;
           let label = match (is_default, has_duplicate) {
@@ -749,13 +756,13 @@ impl AsSettingsMenu for RankConfigDisplay {
     } else {
       // Detect duplicate rank names
       let mut name_counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-      for (name, _, _) in &self.rank_roles {
+      for (name, _, _, _) in &self.rank_roles {
         *name_counts.entry(name.as_str()).or_insert(0) += 1;
       }
 
       self.rank_roles
         .iter()
-        .map(|(name, _, role_id)| {
+        .map(|(name, _, role_id, _)| {
           let label = if name_counts.get(name.as_str()).copied().unwrap_or(0) > 1 { format!("{} (ID {})", name, role_id.get()) } else { name.clone() };
           (label, role_id.to_string())
         })
@@ -799,7 +806,7 @@ impl RankConfigDisplay {
     components.push({
       // Detect duplicate rank names for labeling
       let mut name_counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-      for (name, _, _) in &self.rank_roles {
+      for (name, _, _, _) in &self.rank_roles {
         *name_counts.entry(name.as_str()).or_insert(0) += 1;
       }
 
@@ -808,7 +815,7 @@ impl RankConfigDisplay {
       } else {
         self.rank_roles
           .iter()
-          .map(|(name, _, role_id)| {
+          .map(|(name, _, role_id, _)| {
             let is_default = self.default_rank_role.map(|r| r == *role_id).unwrap_or(false);
             let has_duplicate = name_counts.get(name.as_str()).copied().unwrap_or(0) > 1;
             let label = match (is_default, has_duplicate) {
@@ -834,7 +841,7 @@ impl RankConfigDisplay {
     components.push({
       // Detect duplicate rank names
       let mut name_counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-      for (name, _, _) in &self.rank_roles {
+      for (name, _, _, _) in &self.rank_roles {
         *name_counts.entry(name.as_str()).or_insert(0) += 1;
       }
 
@@ -843,7 +850,7 @@ impl RankConfigDisplay {
       } else {
         self.rank_roles
           .iter()
-          .map(|(name, _, role_id)| {
+          .map(|(name, _, role_id, _)| {
             let label = if name_counts.get(name.as_str()).copied().unwrap_or(0) > 1 { format!("{} (ID {})", name, role_id.get()) } else { name.clone() };
             CSMO::new(label, role_id.to_string())
           })
@@ -876,6 +883,7 @@ pub struct RankRoleConfigDisplay {
   pub rank_key: String,
   pub elo: u16,
   pub role_id: RoleId,
+  pub off_region: bool,
 }
 
 impl RankRoleConfigDisplay {
@@ -887,8 +895,9 @@ impl RankRoleConfigDisplay {
       .field("Name", &self.rank_name, true)
       .field("ELO threshold", self.elo.to_string(), true)
       .field("Discord role", role_display, true)
+      .field("Region", if self.off_region { "Off-region" } else { "Regional" }, true)
       .color(0x5865F2)
-      .footer(CreateEmbedFooter::new("Edit name, ELO, or link a Discord role"))
+      .footer(CreateEmbedFooter::new("Edit name, ELO, link a Discord role, or toggle region"))
   }
 
   pub fn build_components(&self) -> Vec<CAR> {
@@ -901,6 +910,9 @@ impl RankRoleConfigDisplay {
       ),
       CAR::Buttons(vec![
         CB::new(format!("guild_config_rank_edit_{}", self.rank_key)).label("Edit name & ELO").style(BS::Primary),
+        CB::new(format!("guild_config_rank_region_{}", self.rank_key))
+          .label(if self.off_region { "Off-region: ON" } else { "Off-region: OFF" })
+          .style(if self.off_region { BS::Success } else { BS::Danger }),
         CB::new(format!("guild_config_rank_delete_{}", self.rank_key)).label("Remove rank").style(BS::Danger),
         CB::new("guild_config_rank_back").label("Back to ranks").style(BS::Secondary),
       ]),

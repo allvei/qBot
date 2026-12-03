@@ -3,8 +3,9 @@
 //! This module defines the Server struct and its related functionality.
 //! A Server represents a Discord guild with associated categories and games.
 
-use std::time::{Instant, SystemTime};
+use std::collections::HashSet;
 use std::sync::Arc;
+use std::time::{Instant, SystemTime};
 
 use crate::{
   guild_name, log_prefix_format,
@@ -350,41 +351,33 @@ impl Format {
 
     layout(&self.sessions) != before
   }
-  /// Buffer (`to_front`) or fatkid a player within the waiting queue. The waiting queue is every Hot
-  /// session followed by every Idle session, so buffering can pull a waiting player into a ready game
-  /// and fatkidding can push a ready player out; the displaced player moves to the next queue. Ready
-  /// games keep their size and active sessions are never touched.
-  ///
-  /// Returns `Some(true)` when the set of players in a Hot session changed, `Some(false)` when only the
-  /// queue order changed, and `None` (without mutating anything) when the player is not waiting here.
-  pub fn move_in_queue(&mut self, user_id: UI, to_front: bool) -> Option<bool> {
+
+  /// Rewrite the combined Hot + Idle waiting queue while preserving each ready game's size.
+  /// Active sessions are excluded. Returns the same hot-roster-change signal as `move_in_queue`.
+  fn rewrite_waiting_queue<F>(&mut self, rewrite: F) -> Option<bool>
+  where
+    F: FnOnce(Vec<SessionPlayer>) -> Option<Vec<SessionPlayer>>,
+  {
     let hot_idxs: Vec<usize> = self.sessions.iter().enumerate().filter(|(_, s)| s.is_hot()).map(|(i, _)| i).collect();
     let idle_idxs: Vec<usize> = self.sessions.iter().enumerate().filter(|(_, s)| s.is_idle()).map(|(i, _)| i).collect();
-    let queued = hot_idxs.iter().chain(&idle_idxs).any(|&i| self.sessions[i].pool.iter().any(|p| p.player.user_id == user_id));
-    if !queued {
+    if hot_idxs.is_empty() && idle_idxs.is_empty() {
       return None;
     }
 
-    let hot_ids_before: Vec<std::collections::HashSet<UI>> = hot_idxs.iter().map(|&i| self.sessions[i].pool.iter().map(|p| p.player.user_id).collect()).collect();
+    let hot_ids_before: Vec<HashSet<UI>> = hot_idxs.iter().map(|&i| self.sessions[i].pool.iter().map(|p| p.player.user_id).collect()).collect();
     let hot_sizes: Vec<usize> = hot_idxs.iter().map(|&i| self.sessions[i].pool.len()).collect();
+    let waiting: Vec<SessionPlayer> = hot_idxs.iter().chain(&idle_idxs).flat_map(|&i| self.sessions[i].pool.iter().cloned()).collect();
+    let rewritten = rewrite(waiting)?;
 
-    let mut waiting: Vec<SessionPlayer> = Vec::new();
     for &i in hot_idxs.iter().chain(&idle_idxs) {
-      waiting.append(&mut self.sessions[i].pool);
-    }
-    let pos = waiting.iter().position(|p| p.player.user_id == user_id).expect("player was checked as queued above");
-    let player = waiting.remove(pos);
-    if to_front {
-      waiting.insert(0, player);
-    } else {
-      waiting.push(player);
+      self.sessions[i].pool.clear();
     }
 
-    let mut waiting = waiting.into_iter();
+    let mut rewritten = rewritten.into_iter();
     for (&i, &size) in hot_idxs.iter().zip(&hot_sizes) {
-      self.sessions[i].pool = waiting.by_ref().take(size).collect();
+      self.sessions[i].pool = rewritten.by_ref().take(size).collect();
     }
-    let remainder: Vec<SessionPlayer> = waiting.collect();
+    let remainder: Vec<SessionPlayer> = rewritten.collect();
     if !remainder.is_empty() {
       let idle_idx = match idle_idxs.first() {
         Some(&i) => i,
@@ -397,7 +390,7 @@ impl Format {
     }
 
     let hot_changed = hot_idxs.iter().zip(&hot_ids_before).any(|(&i, before)| {
-      let after: std::collections::HashSet<UI> = self.sessions[i].pool.iter().map(|p| p.player.user_id).collect();
+      let after: HashSet<UI> = self.sessions[i].pool.iter().map(|p| p.player.user_id).collect();
       &after != before
     });
 
@@ -409,6 +402,59 @@ impl Format {
     }
 
     Some(hot_changed)
+  }
+
+  /// Buffer (`to_front`) or fatkid a player within the waiting queue. The waiting queue is every Hot
+  /// session followed by every Idle session, so buffering can pull a waiting player into a ready game
+  /// and fatkidding can push a ready player out; the displaced player moves to the next queue. Ready
+  /// games keep their size and active sessions are never touched.
+  ///
+  /// Returns `Some(true)` when the set of players in a Hot session changed, `Some(false)` when only the
+  /// queue order changed, and `None` (without mutating anything) when the player is not waiting here.
+  pub fn move_in_queue(&mut self, user_id: UI, to_front: bool) -> Option<bool> {
+    self.rewrite_waiting_queue(|mut waiting| {
+      let pos = waiting.iter().position(|p| p.player.user_id == user_id)?;
+      let player = waiting.remove(pos);
+      if to_front {
+        waiting.insert(0, player);
+      } else {
+        waiting.push(player);
+      }
+      Some(waiting)
+    })
+  }
+
+  /// Stable-sort waiting players so regional players stay ahead of off-region players.
+  /// Order within each group is preserved; unranked players count as regional.
+  pub fn prioritize_region_players(&mut self, off_region_roles: &HashSet<RI>) -> Option<bool> {
+    self.rewrite_waiting_queue(|waiting| {
+      let is_off_region = |player: &SessionPlayer| player.player.rank.as_ref().map(|rank| off_region_roles.contains(&rank.role_id)).unwrap_or(false);
+      let mut found_off_region = false;
+      let mut needs_reorder = false;
+      for player in &waiting {
+        if is_off_region(player) {
+          found_off_region = true;
+        } else if found_off_region {
+          needs_reorder = true;
+          break;
+        }
+      }
+      if !needs_reorder {
+        return None;
+      }
+
+      let mut regional = Vec::with_capacity(waiting.len());
+      let mut off_region = Vec::new();
+      for player in waiting {
+        if is_off_region(&player) {
+          off_region.push(player);
+        } else {
+          regional.push(player);
+        }
+      }
+      regional.extend(off_region);
+      Some(regional)
+    })
   }
 }
 
@@ -938,6 +984,10 @@ impl Category {
     manager: Option<Arc<Mutex<Manager>>>,
     post_game: bool,
   ) -> Result<(), Error> {
+    if let (Some(guild_id), Some(db)) = (guild_id, db) {
+      self.apply_region_priority_fmt(fmt_id, ctx, guild_id, db).await?;
+    }
+
     let full_queues = {
       let Some(sg) = self.format_mut(fmt_id) else {
         return Ok(());
@@ -1543,7 +1593,7 @@ impl Category {
   /// Move a batch of users to a target voice channel, in parallel batches with a short delay
   /// between batches to avoid Discord client bugs when many users move at once.
   /// Returns the set of user IDs that were successfully moved (or already present).
-  pub async fn move_users_to_vc(ctx: &Context, guild_id: GI, target_vc: CI, users: &[UI], tag_map: &std::collections::HashMap<UI, String>, reason: &str) -> std::collections::HashSet<UI> {
+  pub async fn move_users_to_vc(ctx: &Context, guild_id: GI, target_vc: CI, users: &[UI], tag_map: &std::collections::HashMap<UI, String>, reason: &str) -> HashSet<UI> {
     let mut successfully_moved = std::collections::HashSet::new();
 
     for (batch_idx, batch) in users.chunks(VC_MOVE_BATCH_SIZE).enumerate() {
@@ -2018,35 +2068,8 @@ impl Category {
     }
   }
 
-  pub async fn generate_teams(&mut self, ctx: &Context, guild_id: GI, db: Option<&DB>) {
-    self.generate_teams_fmt(0, ctx, guild_id, db).await;
-  }
-
-  pub async fn generate_teams_fmt(&mut self, fmt_id: u8, ctx: &Context, guild_id: GI, _db: Option<&DB>) {
+  fn balance_session_teams(game: &mut Session, quota: usize) {
     use itertools::Itertools;
-
-    let sg = match self.format(fmt_id) {
-      Some(sg) => sg,
-      None => {
-        warn!("Format {} not found for team generation", fmt_id);
-        return;
-      }
-    };
-    let quota = sg.quota as usize;
-
-    // Get the hot game (session was just set to hot before this is called)
-    let Some(session_idx) = sg.sessions.iter().position(|s| s.status == SessionStatus::Hot) else {
-      warn!("No hot session found for team generation in format {}", fmt_id);
-      return;
-    };
-
-    let sg = self.format_mut(fmt_id).unwrap();
-    let game = &mut sg.sessions[session_idx];
-
-    if game.pool.len() < quota {
-      warn!("Not enough players for team generation: {}", game.pool.len());
-      return;
-    }
 
     // Extract player ELOs (use player's ELO or rank default)
     let mut players_with_elo: Vec<(usize, u32)> = Vec::new();
@@ -2115,9 +2138,37 @@ impl Category {
     } else {
       warn!("Failed to generate balanced teams");
     }
+  }
+
+  pub async fn generate_teams(&mut self, ctx: &Context, guild_id: GI, db: Option<&DB>) {
+    self.generate_teams_fmt(0, ctx, guild_id, db).await;
+  }
+
+  pub async fn generate_teams_fmt(&mut self, fmt_id: u8, ctx: &Context, guild_id: GI, _db: Option<&DB>) {
+    let Some(sg) = self.format_mut(fmt_id) else {
+      warn!("Format {} not found for team generation", fmt_id);
+      return;
+    };
+    let quota = sg.quota as usize;
+    if !sg.sessions.iter().any(|s| s.status == SessionStatus::Hot) {
+      warn!("No hot session found for team generation in format {}", fmt_id);
+      return;
+    }
+
+    let mut generated = false;
+    for game in sg.sessions.iter_mut().filter(|s| s.status == SessionStatus::Hot) {
+      if game.pool.len() < quota {
+        warn!("Not enough players for team generation: {}", game.pool.len());
+        continue;
+      }
+      Self::balance_session_teams(game, quota);
+      generated = true;
+    }
 
     // Update dashboard to show the new teams
-    self.queue_dash_update(ctx, guild_id).await;
+    if generated {
+      self.queue_dash_update(ctx, guild_id).await;
+    }
   }
 
   pub async fn queue_player(&mut self, player: Player, rank: Rank, ctx: &Context, guild_id: Option<GI>, db: Option<&DB>, manager: Option<Arc<Mutex<Manager>>>) -> Result<()> {
@@ -2376,17 +2427,39 @@ impl Category {
     ctx.cache.guild(guild_id).and_then(|guild| guild.voice_states.get(&user_id).and_then(|vs| vs.channel_id)).map(|ch_id| ch_id == self.channels.queue_vc).unwrap_or(false)
   }
 
-  /// Buffer or fatkid a waiting player in one format (see [`Format::move_in_queue`]). A ready game whose
-  /// roster changed gets its teams and ready ping refreshed. Returns `None` when the player is not waiting here.
-  pub async fn move_in_queue_fmt(&mut self, fmt_id: u8, user_id: UI, to_front: bool, ctx: &Context, guild_id: GI, db: Option<&DB>) -> Option<bool> {
-    let hot_changed = self.format_mut(fmt_id)?.move_in_queue(user_id, to_front)?;
+  async fn refresh_after_queue_reorder(&mut self, fmt_id: u8, hot_changed: bool, ctx: &Context, guild_id: GI, db: Option<&DB>) {
     if hot_changed {
       self.verify_vc(ctx, guild_id).await;
       self.generate_teams_fmt(fmt_id, ctx, guild_id, db).await;
       self.notify_fmt(fmt_id, ctx, guild_id, db, false).await;
     }
     self.queue_dash_update(ctx, guild_id).await;
+  }
+
+  /// Buffer or fatkid a waiting player in one format (see [`Format::move_in_queue`]). A ready game whose
+  /// roster changed gets its teams and ready ping refreshed. Returns `None` when the player is not waiting here.
+  pub async fn move_in_queue_fmt(&mut self, fmt_id: u8, user_id: UI, to_front: bool, ctx: &Context, guild_id: GI, db: Option<&DB>) -> Option<bool> {
+    let hot_changed = self.format_mut(fmt_id)?.move_in_queue(user_id, to_front)?;
+    self.refresh_after_queue_reorder(fmt_id, hot_changed, ctx, guild_id, db).await;
     Some(hot_changed)
+  }
+
+  pub async fn apply_region_priority_fmt(&mut self, fmt_id: u8, ctx: &Context, guild_id: GI, db: &DB) -> Result<Option<bool>> {
+    if !db.config.get_region_priority_enabled(guild_id).await? {
+      return Ok(None);
+    }
+
+    let off_region_roles = db.ranks.get_off_region_role_ids(guild_id).await?;
+    if off_region_roles.is_empty() {
+      return Ok(None);
+    }
+
+    let Some(hot_changed) = self.format_mut(fmt_id).and_then(|format| format.prioritize_region_players(&off_region_roles)) else {
+      return Ok(None);
+    };
+
+    self.refresh_after_queue_reorder(fmt_id, hot_changed, ctx, guild_id, Some(db)).await;
+    Ok(Some(hot_changed))
   }
 
   /// Remove every waiting player in every format, including the players of ready games. Active games are
@@ -2443,7 +2516,7 @@ impl Category {
       return;
     }
 
-    let already_pinged: std::collections::HashSet<UI> = if self.pending_vc_notification.is_some() {
+    let already_pinged: HashSet<UI> = if self.pending_vc_notification.is_some() {
       self.pending_users.iter().copied().collect()
     } else {
       std::collections::HashSet::new()

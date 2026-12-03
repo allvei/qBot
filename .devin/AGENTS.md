@@ -127,6 +127,7 @@ Manager { qguilds: Vec<QGuild>, locks/trackers }
 | `add_column!`, `add_column_not_null!` | `db/migrations.rs` | Idempotent schema changes |
 | `Category::rebalance_fmt/rebalance`, `Format::pack_idle_sessions` | `models/server.rs` | Keep queues within quota + start full ones after any queue mutation |
 | `Format::move_in_queue` / `Category::move_in_queue_fmt` | `models/server.rs` | Buffer/fatkid a waiting player across ready game + queue; refreshes teams, ping and dashboard |
+| `Format::prioritize_region_players` / `Category::apply_region_priority_fmt` | `models/server.rs` | Stable regional/off-region reordering of waiting queues; `rebalance_fmt` applies it automatically when enabled |
 | `Category::set_player_rejoin_expiration` / `refresh_player_expiration` / `cancel_player_rejoin_expiration` | `models/server.rs` | Queue timeout timers, keyed per (category, format, user). Resetting `joined_at` alone only moves the dashboard timer; use `refresh_player_expiration` to also reschedule |
 | `Category::clear_waiting` | `models/server.rs` | Clear every waiting player (incl. ready games), cancel expirations, rebalance; active games untouched |
 | `missing_from_hot` / `ready_ping_content` / `ready_ping_embed` | `models/server.rs` | Ready ping: players of Hot sessions (up to quota) not in queue VC, and the ping body/embed; used by `notify_fmt` and `on_player_joined_vc` (edits the ping on each join) |

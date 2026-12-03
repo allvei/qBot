@@ -187,6 +187,14 @@ impl ConfigRepository {
     self.set_bool(guild_id, "elo_ranks_linked", linked).await
   }
 
+  pub async fn get_region_priority_enabled(&self, guild_id: GI) -> Result<bool> {
+    self.get_bool(guild_id, "region_priority_enabled", false).await
+  }
+
+  pub async fn set_region_priority_enabled(&self, guild_id: GI, enabled: bool) -> Result<()> {
+    self.set_bool(guild_id, "region_priority_enabled", enabled).await
+  }
+
   /// Get post_game_confirm_time setting (in seconds)
   pub async fn get_post_game_confirm_time(&self, guild_id: GI) -> Result<u16> {
     let query = "SELECT post_game_confirm_time FROM config WHERE guild_id = ?";

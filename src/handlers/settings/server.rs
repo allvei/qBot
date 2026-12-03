@@ -35,6 +35,29 @@ pub struct ServerSettings {
   pub post_game_confirm_time: u16,
 }
 
+async fn apply_region_priority_to_guild(ctx: &Context, db: &Database, manager: &Arc<tokio::sync::Mutex<crate::models::Manager>>, guild_id: GI) {
+  let mut manager_lock = manager.lock().await;
+  if let Ok(server) = manager_lock.get_qguild(guild_id) {
+    for category in &mut server.categories {
+      let fmt_ids: Vec<u8> = category.formats.iter().map(|format| format.id).collect();
+      for fmt_id in fmt_ids {
+        if let Err(e) = category.apply_region_priority_fmt(fmt_id, ctx, guild_id, db).await {
+          warn!("Failed to apply regional priority in category {} format {}: {}", category.id, fmt_id, e);
+        }
+      }
+    }
+  }
+}
+
+fn spawn_region_priority_application(ctx: &Context, db: &Arc<Database>, manager: &Arc<tokio::sync::Mutex<crate::models::Manager>>, guild_id: GI) {
+  let ctx = ctx.clone();
+  let db = db.clone();
+  let manager = manager.clone();
+  tokio::spawn(async move {
+    apply_region_priority_to_guild(&ctx, db.as_ref(), &manager, guild_id).await;
+  });
+}
+
 /// Handle guild config button interactions
 pub async fn handle_guild_config_button(ctx: &Context, interaction: &CoI, db: &Arc<Database>, manager: &Arc<tokio::sync::Mutex<crate::models::Manager>>) -> Result<()> {
   let guild_id = interaction.guild_id.expect("Guild ID not found");
@@ -154,7 +177,11 @@ pub async fn handle_guild_config_button(ctx: &Context, interaction: &CoI, db: &A
       let toggle = RANK_CONFIG_TOGGLES.iter().find(|t| t.button_id == button_id).unwrap();
 
       let current = db.config.get_bool(guild_id, toggle.column, toggle.default).await?;
-      db.config.set_bool(guild_id, toggle.column, !current).await?;
+      let new_value = !current;
+      db.config.set_bool(guild_id, toggle.column, new_value).await?;
+      if toggle.column == "region_priority_enabled" && new_value {
+        spawn_region_priority_application(ctx, db, manager, guild_id);
+      }
       send_nav!(interaction, ctx, db, nav_rank_config, guild_id)?;
     }
     // Handle sub-menu navigation using menu system
@@ -277,7 +304,7 @@ pub async fn handle_guild_config_button(ctx: &Context, interaction: &CoI, db: &A
             let rid = RoleId::new(role_id);
             if let Ok(guild_rank) = db.ranks.rank_from_role_id(guild_id, rid).await {
               let display =
-                RankRoleConfigDisplay { guild_name, rank_name: guild_rank.name.clone(), rank_key: guild_rank.name.clone(), elo: guild_rank.elo, role_id: guild_rank.role_id };
+                RankRoleConfigDisplay { guild_name, rank_name: guild_rank.name.clone(), rank_key: guild_rank.name.clone(), elo: guild_rank.elo, role_id: guild_rank.role_id, off_region: guild_rank.off_region };
 
               let response = CIR::UpdateMessage(CIRM::new().embed(display.build_embed()).components(display.build_components()));
               interaction.create_response(&ctx.http, response).await?;
@@ -309,6 +336,27 @@ pub async fn handle_guild_config_button(ctx: &Context, interaction: &CoI, db: &A
     }
     "guild_config_rank_back" => {
       send_nav!(interaction, ctx, db, nav_rank_config, guild_id)?;
+    }
+    _ if button_id.starts_with("guild_config_rank_region_") => {
+      let rank_name = button_id.strip_prefix("guild_config_rank_region_").unwrap();
+      if let Ok(Some(guild_rank)) = db.ranks.get_rank_by_name(guild_id, rank_name).await {
+        let off_region = !guild_rank.off_region;
+        db.ranks.update_rank_off_region(guild_id, rank_name, off_region).await?;
+
+        let user_tag = crate::log::get_user_tag(ctx, interaction.user.id, db).await;
+        info!("{} marked rank {} as {}", user_tag, rank_name, if off_region { "off-region" } else { "regional" });
+
+        if off_region {
+          spawn_region_priority_application(ctx, db, manager, guild_id);
+        }
+
+        let guild_name = guild_name(ctx, db, guild_id).await;
+        let display = RankRoleConfigDisplay { guild_name, rank_name: guild_rank.name.clone(), rank_key: rank_name.to_string(), elo: guild_rank.elo, role_id: guild_rank.role_id, off_region };
+        let response = CIR::UpdateMessage(CIRM::new().embed(display.build_embed()).components(display.build_components()));
+        interaction.create_response(&ctx.http, response).await?;
+      } else {
+        send_nav!(interaction, ctx, db, nav_rank_config, guild_id)?;
+      }
     }
     _ if button_id.starts_with("guild_config_rank_edit_") => {
       // Handle rank name/ELO edit button
@@ -382,7 +430,7 @@ pub async fn handle_guild_config_button(ctx: &Context, interaction: &CoI, db: &A
       // Refresh the rank config display
       let guild_name = guild_name(ctx, db, guild_id).await;
       if let Ok(Some(guild_rank)) = db.ranks.get_rank_by_name(guild_id, rank_name).await {
-        let display = RankRoleConfigDisplay { guild_name, rank_name: guild_rank.name.clone(), rank_key: rank_name.to_string(), elo: guild_rank.elo, role_id: guild_rank.role_id };
+        let display = RankRoleConfigDisplay { guild_name, rank_name: guild_rank.name.clone(), rank_key: rank_name.to_string(), elo: guild_rank.elo, role_id: guild_rank.role_id, off_region: guild_rank.off_region };
 
         let response = CIR::UpdateMessage(CIRM::new().embed(display.build_embed()).components(display.build_components()));
         interaction.create_response(&ctx.http, response).await?;

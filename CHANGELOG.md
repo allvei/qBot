@@ -1,3 +1,20 @@
+# v0.18.0
+
+__03.12.26__
+
+## Users & Admins
+
+__Added__
+
+- __Regional queue priority__ - Servers can now give regional players priority before a match starts. When enabled, a regional player joining behind an off-region player can move into the open ready-game slot, while the off-region player moves back in line.
+- __Off-region ranks__ - Individual ranks can now be marked as off-region in rank settings, and the rank overview shows which ones they are.
+
+## Developers
+
+__Improved__
+
+- __Ready-game teams__ - Team previews are refreshed for every waiting-to-start game when the queue changes, not only the first one.
+
 # v0.17.3
 
 __28.11.26__

@@ -154,6 +154,12 @@ define_server_config! {
         labels: ["ELO is visible", "ELO is hidden"],
         description: "Hide ELO values from players",
     },
+    region_priority_enabled: bool {
+        column: "region_priority_enabled",
+        default: false,
+        display: "Regional queue priority",
+        description: "Give regional players priority over off-region players before games start",
+    },
     post_game_auto_leave: bool {
         column: "post_game_auto_leave",
         default: true,

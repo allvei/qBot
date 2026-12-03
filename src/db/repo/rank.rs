@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use anyhow::{anyhow, Error, Result};
 use serenity::all::{GuildId as GI, RoleId};
 use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
@@ -10,11 +12,12 @@ pub struct GuildRank {
   pub name: String,
   pub elo: u16,
   pub role_id: RoleId,
+  pub off_region: bool,
 }
 
 impl GuildRank {
-  pub fn new(guild_id: GI, name: String, elo: u16, role_id: RoleId) -> Self {
-    Self { guild_id, name, elo, role_id }
+  pub fn new(guild_id: GI, name: String, elo: u16, role_id: RoleId, off_region: bool) -> Self {
+    Self { guild_id, name, elo, role_id, off_region }
   }
 
   /// Create GuildRank from a SQL row with validation
@@ -39,7 +42,9 @@ impl GuildRank {
       return None;
     }
 
-    Some(GuildRank { guild_id, name, elo: elo as u16, role_id: RoleId::new(role_id as u64) })
+    let off_region = row.try_get::<i64, _>("off_region").unwrap_or(0) != 0;
+
+    Some(GuildRank { guild_id, name, elo: elo as u16, role_id: RoleId::new(role_id as u64), off_region })
   }
 }
 
@@ -70,7 +75,7 @@ impl RankRepository {
 
   /// Get all ranks for a guild, ordered by ELO ascending
   pub async fn get_ranks(&self, guild_id: GI) -> Result<Vec<GuildRank>> {
-    let rows = sqlx::query("SELECT name, elo, role_id FROM ranks WHERE guild_id = ? ORDER BY elo ASC").bind(guild_id.get() as i64).fetch_all(&self.pool).await?;
+    let rows = sqlx::query("SELECT name, elo, role_id, off_region FROM ranks WHERE guild_id = ? ORDER BY elo ASC").bind(guild_id.get() as i64).fetch_all(&self.pool).await?;
 
     let mut ranks = Vec::new();
     for row in rows {
@@ -99,25 +104,9 @@ impl RankRepository {
 
   /// Get a rank by name
   pub async fn get_rank_by_name(&self, guild_id: GI, name: &str) -> Result<Option<GuildRank>> {
-    let row = sqlx::query("SELECT name, elo, role_id FROM ranks WHERE guild_id = ? AND name = ?").bind(guild_id.get() as i64).bind(name).fetch_optional(&self.pool).await?;
+    let row = sqlx::query("SELECT name, elo, role_id, off_region FROM ranks WHERE guild_id = ? AND name = ?").bind(guild_id.get() as i64).bind(name).fetch_optional(&self.pool).await?;
 
-    match row {
-      Some(row) => {
-        let name: String = row.try_get("name")?;
-        let elo: i64 = row.try_get("elo")?;
-        let role_id: i64 = row.try_get("role_id")?;
-
-        // Skip ranks with invalid role_id (0 means NULL in database)
-        if role_id == 0 {
-          return Ok(None);
-        }
-
-        let role_id = RoleId::new(role_id as u64);
-
-        Ok(Some(GuildRank { guild_id, name, elo: elo as u16, role_id }))
-      }
-      None => Ok(None),
-    }
+    Ok(row.and_then(|row| GuildRank::from_row(&row, guild_id)))
   }
 
   /// Update a rank's name
@@ -148,6 +137,16 @@ impl RankRepository {
   pub async fn update_rank_role(&self, guild_id: GI, name: &str, role_id: RoleId) -> Result<()> {
     sqlx::query("UPDATE ranks SET role_id = ? WHERE guild_id = ? AND name = ?").bind(role_id.get() as i64).bind(guild_id.get() as i64).bind(name).execute(&self.pool).await?;
     Ok(())
+  }
+
+  pub async fn update_rank_off_region(&self, guild_id: GI, name: &str, off_region: bool) -> Result<()> {
+    sqlx::query("UPDATE ranks SET off_region = ? WHERE guild_id = ? AND name = ?").bind(off_region as i64).bind(guild_id.get() as i64).bind(name).execute(&self.pool).await?;
+    Ok(())
+  }
+
+  pub async fn get_off_region_role_ids(&self, guild_id: GI) -> Result<HashSet<RoleId>> {
+    let rows: Vec<i64> = sqlx::query_scalar("SELECT role_id FROM ranks WHERE guild_id = ? AND off_region != 0").bind(guild_id.get() as i64).fetch_all(&self.pool).await?;
+    Ok(rows.into_iter().map(|id| RoleId::new(id as u64)).collect())
   }
 
   /// Delete a rank by name

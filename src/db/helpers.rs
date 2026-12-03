@@ -90,7 +90,7 @@ pub trait MigrationHelpers {
 /// Macro for implementing common row mapping patterns
 ///
 /// Usage:
-/// ```rust
+/// ```rust,ignore
 /// impl_row_mapping!(
 ///     MyStruct,
 ///     field1: i64 => "field1",

@@ -15,11 +15,11 @@ pub async fn get_rank_settings(db: &Arc<Database>, guild_id: GI) -> Result<(Vec<
   Ok((toggle_states, default_rank_role))
 }
 
-/// Get all rank roles for display (name, elo, role_id)
-pub async fn get_all_rank_roles(db: &Arc<Database>, guild_id: GI) -> Result<Vec<(String, u16, RI)>> {
+/// Get all rank roles for display (name, elo, role_id, off_region)
+pub async fn get_all_rank_roles(db: &Arc<Database>, guild_id: GI) -> Result<Vec<(String, u16, RI, bool)>> {
   let guild_ranks = db.ranks.get_or_init_ranks(guild_id).await?;
 
-  let result: Vec<(String, u16, RI)> = guild_ranks.into_iter().map(|gr| (gr.name, gr.elo, gr.role_id)).collect();
+  let result: Vec<(String, u16, RI, bool)> = guild_ranks.into_iter().map(|gr| (gr.name, gr.elo, gr.role_id, gr.off_region)).collect();
 
   Ok(result)
 }

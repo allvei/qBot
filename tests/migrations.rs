@@ -1,4 +1,5 @@
 use qbot::db::migrations::DatabaseMigrations;
+use serenity::all::{GuildId, RoleId};
 use qbot::Database;
 use sqlx::{Row, SqlitePool};
 
@@ -107,6 +108,12 @@ async fn fresh_schema_has_all_expected_tables_and_columns() {
   for col in ["id", "guild_id", "category_id", "dashboard", "chat", "queue", "ping", "quota", "team_vc_create_policy", "require_score_report", "enable_competitive"] {
     assert!(category_cols.contains(&col.to_string()), "categories.{col} missing");
   }
+
+  let rank_cols = columns(&pool, "ranks").await;
+  assert!(rank_cols.contains(&"off_region".to_string()), "ranks.off_region missing");
+
+  let config_cols = columns(&pool, "config").await;
+  assert!(config_cols.contains(&"region_priority_enabled".to_string()), "config.region_priority_enabled missing");
 
   // Fresh tables must carry the foreign keys, not just rebuilds of old ones
   let elo_fks = fk_tables(&pool, "elo").await;
@@ -330,4 +337,34 @@ async fn categories_rebuild_skipped_when_channels_duplicated() {
 
   let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM categories").fetch_one(&pool).await.unwrap();
   assert_eq!(count, 2, "rows must remain when the rebuild is skipped");
+}
+
+
+#[tokio::test]
+async fn legacy_ranks_gain_off_region_default_and_keep_values() {
+  let db_file = TestDb::new("legacy_ranks");
+  let pool = db_file.pool().await;
+
+  sqlx::query("CREATE TABLE guilds (id INTEGER PRIMARY KEY, guild_id INTEGER NOT NULL, name TEXT NOT NULL, nick TEXT, UNIQUE(guild_id))").execute(&pool).await.unwrap();
+  sqlx::query("INSERT INTO guilds (guild_id, name) VALUES (42, 'test guild')").execute(&pool).await.unwrap();
+  sqlx::query("CREATE TABLE ranks (id INTEGER PRIMARY KEY, guild_id INTEGER NOT NULL, name TEXT NOT NULL, elo INTEGER NOT NULL, role_id INTEGER NOT NULL)").execute(&pool).await.unwrap();
+  sqlx::query("INSERT INTO ranks (guild_id, name, elo, role_id) VALUES (42, 'regional', 50, 111), (42, 'visiting', 50, 222)").execute(&pool).await.unwrap();
+
+  let migrations = DatabaseMigrations::new(&pool);
+  migrations.create_tables().await.expect("create_tables");
+  migrations.verify_schemas().await.expect("verify_schemas");
+
+  let rank_cols = columns(&pool, "ranks").await;
+  assert!(rank_cols.contains(&"off_region".to_string()), "legacy ranks must gain off_region");
+
+  let rows = sqlx::query("SELECT name, off_region FROM ranks WHERE guild_id = 42 ORDER BY role_id").fetch_all(&pool).await.unwrap();
+  assert_eq!(rows.len(), 2);
+  assert_eq!(rows[0].get::<i64, _>("off_region"), 0);
+  assert_eq!(rows[1].get::<i64, _>("off_region"), 0);
+
+  let ranks = qbot::db::repo::rank::RankRepository::new(pool.clone());
+  ranks.update_rank_off_region(GuildId::new(42), "visiting", true).await.expect("toggle off-region rank");
+  let off_region_roles = ranks.get_off_region_role_ids(GuildId::new(42)).await.expect("load off-region roles");
+  assert!(off_region_roles.contains(&RoleId::new(222)));
+  assert!(!off_region_roles.contains(&RoleId::new(111)));
 }
